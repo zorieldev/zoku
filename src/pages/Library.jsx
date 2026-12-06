@@ -1075,6 +1075,35 @@ function Library() {
     void commitLibraryFolderLink(linkingAnime, folderKey, 'picker');
   };
 
+  const cardHandlersRef = useRef(null);
+  cardHandlersRef.current = {
+    handleOpenAnimeEntry,
+    handleLinkAnime,
+    handleUnlinkAnime,
+    handleDeleteAnimeEntry,
+    promptRemoveFromLibrary,
+    titleLanguage,
+  };
+  const cardActionsByItemRef = useRef(new WeakMap());
+  const getCardActions = (item) => {
+    let cached = cardActionsByItemRef.current.get(item);
+    if (!cached) {
+      cached = {
+        onOpen: () => cardHandlersRef.current.handleOpenAnimeEntry(item),
+        onLink: () => cardHandlersRef.current.handleLinkAnime(item),
+        onUnlink: () => cardHandlersRef.current.handleUnlinkAnime(item),
+        onDelete: () => cardHandlersRef.current.handleDeleteAnimeEntry(item),
+        onRemove: () =>
+          cardHandlersRef.current.promptRemoveFromLibrary(
+            item.malId,
+            getPreferredAnimeTitle(item.anime, cardHandlersRef.current.titleLanguage, ''),
+          ),
+      };
+      cardActionsByItemRef.current.set(item, cached);
+    }
+    return cached;
+  };
+
   // Va antes que cualquier gate dependiente de data: si la carga del store
   // falló, data trae los defaults y el empty-state/scope taparían el error.
   if (loadError) {
@@ -1525,20 +1554,23 @@ function Library() {
                 key={`${activeCollectionView}-${viewMode}-${userFilter}-${libraryFilter}-${sortKey}-${sortOrder}-${currentAnimePage}`}
                 className={viewMode === 'LIST' ? styles.listContainer : styles.gridContainer}
               >
-                {displayedAnimeEntries.map((item, index) => (
-                  <LibraryAnimeCard
-                    key={item.malId || item.anime?.mal_id || item.anime?.title || index}
-                    item={item}
-                    viewMode={viewMode}
-                    instant={isPop}
-                    onOpen={() => handleOpenAnimeEntry(item)}
-                    onLink={() => handleLinkAnime(item)}
-                    onUnlink={() => handleUnlinkAnime(item)}
-                    isUnlinking={unlinkingIds.has(item.malId)}
-                    onDelete={() => handleDeleteAnimeEntry(item)}
-                    onRemove={() => promptRemoveFromLibrary(item.malId, getPreferredAnimeTitle(item.anime, titleLanguage, ''))}
-                  />
-                ))}
+                {displayedAnimeEntries.map((item, index) => {
+                  const actions = getCardActions(item);
+                  return (
+                    <LibraryAnimeCard
+                      key={item.malId || item.anime?.mal_id || item.anime?.title || index}
+                      item={item}
+                      viewMode={viewMode}
+                      instant={isPop}
+                      onOpen={actions.onOpen}
+                      onLink={actions.onLink}
+                      onUnlink={actions.onUnlink}
+                      isUnlinking={unlinkingIds.has(item.malId)}
+                      onDelete={actions.onDelete}
+                      onRemove={actions.onRemove}
+                    />
+                  );
+                })}
               </section>
 
               <Pagination

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import i18n from '../i18n';
@@ -17,7 +17,7 @@ import { getPreferredAnimeTitle } from '../utils/animeEntry';
 import { useTitleLanguage } from '../hooks/useTitleLanguage';
 import { getEpisodeRating, getEffectiveSeriesScore, getRatingCategoryId } from '../utils/ratings';
 import TacticalTabs from '../components/ui/TacticalTabs';
-import { ListIcon, BarChartIcon } from '../components/icons';
+import { ListIcon, BarChartIcon, ChevronDownIcon } from '../components/icons';
 import styles from './History.module.css';
 
 const HISTORY_TAB_META = [
@@ -40,6 +40,7 @@ const HISTORY_TAB_META = [
 // perder acceso al historial completo.
 const HISTORY_PAGE_SIZE = 100;
 const HISTORY_MONTH_PAGE_SIZE = 12;
+const SESSION_GAP_MS = 2 * 60 * 60 * 1000;
 
 function formatEpisodeList(episodesArr) {
   if (!Array.isArray(episodesArr) || episodesArr.length === 0) return '';
@@ -68,26 +69,54 @@ function formatEpisodeList(episodesArr) {
 }
 
 /**
- * Unifica episodios del mismo anime vistos en el mismo día en una sola card.
- * - Si es 1 solo episodio: muestra "Episodio X" y hora puntual "HH:mm".
- * - Si son 2+ episodios: muestra "Episodio X al Y" (o lista si no es continuo),
- *   con rango de horario "HH:mm - HH:mm" (o único si coinciden) y conteo "N episodios".
+ * Agrupa episodios consecutivos del mismo anime vistos en una misma sesión
+ * (contiguos en la línea de tiempo y con ≤ 2 h entre episodios seguidos),
+ * o los deja sueltos si `groupConsecutive` está desactivado.
  */
-function buildEpisodeCards(episodeEvents, completedAnimeIds, highestEpisode) {
-  const byAnime = {};
-  episodeEvents.forEach((ev) => {
-    if (!byAnime[ev.animeId]) byAnime[ev.animeId] = [];
-    byAnime[ev.animeId].push(ev);
+function buildEpisodeCards(episodeEvents, completedAnimeIds, highestEpisode, groupConsecutive = true) {
+  if (!groupConsecutive) {
+    return episodeEvents
+      .map((ep) => ({
+        type: 'episode',
+        animeId: ep.animeId,
+        animeTitle: ep.animeTitle,
+        coverImage: ep.coverImage,
+        episode: ep.episode,
+        date: ep.date,
+        timestamp: ep.timestamp,
+        timeText: formatTime24h(ep.date),
+        rating: ep.rating,
+        isLastEpisode:
+          completedAnimeIds.has(ep.animeId) && highestEpisode[ep.animeId]?.episode === ep.episode,
+      }))
+      .sort((a, b) => b.timestamp - a.timestamp || b.episode - a.episode);
+  }
+
+  const chronological = [...episodeEvents].sort(
+    (a, b) => a.timestamp - b.timestamp || a.episode - b.episode,
+  );
+  const sessions = [];
+
+  chronological.forEach((ev) => {
+    const currentSession = sessions[sessions.length - 1];
+    const prevEv = currentSession ? currentSession[currentSession.length - 1] : null;
+    if (
+      currentSession &&
+      prevEv &&
+      ev.animeId === currentSession[0].animeId &&
+      ev.timestamp - prevEv.timestamp <= SESSION_GAP_MS
+    ) {
+      currentSession.push(ev);
+    } else {
+      sessions.push([ev]);
+    }
   });
 
   const result = [];
 
-  Object.values(byAnime).forEach((eps) => {
-    eps.sort((a, b) => a.episode - b.episode);
-
-    const sortedByTime = [...eps].sort((a, b) => a.timestamp - b.timestamp);
-    const firstByTime = sortedByTime[0];
-    const lastByTime = sortedByTime[sortedByTime.length - 1];
+  sessions.forEach((eps) => {
+    const firstByTime = eps[0];
+    const lastByTime = eps[eps.length - 1];
 
     const startTime = formatTime24h(firstByTime.date);
     const endTime = formatTime24h(lastByTime.date);
@@ -116,27 +145,33 @@ function buildEpisodeCards(episodeEvents, completedAnimeIds, highestEpisode) {
         isLastEpisode,
       });
     } else {
-      const startEp = eps[0].episode;
-      const endEp = eps[eps.length - 1].episode;
-      const isSequential = eps.every(
-        (ep, idx) => idx === 0 || ep.episode === eps[idx - 1].episode + 1,
+      const epsByNumber = [...eps].sort((a, b) => a.episode - b.episode);
+      const startEp = epsByNumber[0].episode;
+      const endEp = epsByNumber[epsByNumber.length - 1].episode;
+      const isSequential = epsByNumber.every(
+        (ep, idx) => idx === 0 || ep.episode === epsByNumber[idx - 1].episode + 1,
       );
 
       const episodeRange = isSequential
         ? i18n.t('pages.history.epRangeSequential', { start: startEp, end: endEp })
-        : i18n.t('pages.history.epRangeList', { list: formatEpisodeList(eps) });
+        : i18n.t('pages.history.epRangeList', { list: formatEpisodeList(epsByNumber) });
 
       const episodeLabel = `${episodeRange} ${i18n.t('pages.history.epCountParen', { count: eps.length })}`;
 
-      const rated = eps.filter((ep) => ep.rating?.score != null);
-      let rating = null;
-      if (rated.length > 0) {
-        const avgScore =
-          Math.round(
-            (rated.reduce((acc, curr) => acc + curr.rating.score, 0) / rated.length) * 10,
-          ) / 10;
-        rating = { score: avgScore, isAverage: true };
-      }
+      const episodes = [...eps]
+        .sort((a, b) => b.timestamp - a.timestamp || b.episode - a.episode)
+        .map((ep) => ({
+          type: 'episode',
+          animeId: ep.animeId,
+          animeTitle: ep.animeTitle,
+          episode: ep.episode,
+          date: ep.date,
+          timestamp: ep.timestamp,
+          timeText: formatTime24h(ep.date),
+          rating: ep.rating,
+          isLastEpisode:
+            isCompletedAnime && highestEpisode[ep.animeId]?.episode === ep.episode,
+        }));
 
       result.push({
         type: 'binge',
@@ -149,9 +184,11 @@ function buildEpisodeCards(episodeEvents, completedAnimeIds, highestEpisode) {
         episodeLabel,
         count: eps.length,
         date: representative.date,
+        firstTimestamp: firstByTime.timestamp,
         timestamp: lastByTime.timestamp,
         timeText,
-        rating,
+        rating: null,
+        episodes,
         isLastEpisode,
       });
     }
@@ -221,43 +258,88 @@ function renderScoreCol(event, navigate, t) {
 
 function BingeCard({ event, onOpen, navigate, instant = false }) {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const panelId = useId();
+
   return (
     <div
-      className={`${styles.episodeCard} ${event.isLastEpisode ? styles.completedEpisode : ''}`}
-      data-instant={instant || undefined}
-      onClick={onOpen}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.target.closest('button, a, input, select, textarea')) return;
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onOpen();
-        }
-      }}
+      className={styles.bingeGroup}
+      data-expanded={expanded ? 'true' : 'false'}
+      data-completed={event.isLastEpisode ? 'true' : undefined}
     >
-      <span className={styles.posterFrame}>
-        <img
-          src={event.coverImage}
-          alt=""
-          className={styles.poster}
-          loading="lazy"
-          draggable={false}
-        />
-      </span>
-      {event.isLastEpisode && <span className={styles.completedBg}>{t('pages.history.completedBg')}</span>}
-      <span className={styles.episodeDetails}>
-        <span className={styles.episodeTitle}>{event.animeTitle}</span>
-        <span className={styles.episodeMeta}>
-          <span>{event.episodeRange || t('pages.history.epRangeSequential', { start: event.startEp, end: event.endEp })}</span>{' '}
-          <span className={styles.bingeCountInline}>{t('pages.history.epCountParen', { count: event.count })}</span>
-          {event.isLastEpisode && <span className={styles.completedMark} />}
+      <div
+        className={`${styles.episodeCard} ${styles.bingeHeader} ${event.isLastEpisode ? styles.completedEpisode : ''}`}
+        data-instant={instant || undefined}
+      >
+        <button
+          type="button"
+          className={styles.bingePosterButton}
+          onClick={onOpen}
+          aria-label={t('pages.history.openSeriesAria', { title: event.animeTitle })}
+        >
+          <img
+            src={event.coverImage}
+            alt=""
+            className={styles.poster}
+            loading="lazy"
+            draggable={false}
+          />
+        </button>
+        {event.isLastEpisode && <span className={styles.completedBg}>{t('pages.history.completedBg')}</span>}
+        <span className={styles.episodeDetails}>
+          <button
+            type="button"
+            className={`${styles.episodeTitle} ${styles.bingeTitleButton}`}
+            onClick={onOpen}
+          >
+            {event.animeTitle}
+          </button>
+          <span className={styles.episodeMeta}>
+            <span>{event.episodeRange || t('pages.history.epRangeSequential', { start: event.startEp, end: event.endEp })}</span>{' '}
+            <span className={styles.bingeCountInline}>{t('pages.history.epCountParen', { count: event.count })}</span>
+            {event.isLastEpisode && <span className={styles.completedMark} />}
+          </span>
         </span>
-      </span>
-      <div className={styles.cardRightCol}>
-        <time className={styles.episodeTime}>{event.timeText || formatTime24h(event.date)}</time>
-        {renderScoreCol(event, navigate, t)}
+        <div className={styles.cardRightCol}>
+          <time className={styles.episodeTime}>{event.timeText || formatTime24h(event.date)}</time>
+          <span className={styles.scoreCol}>
+            <button
+              type="button"
+              className={styles.bingeToggleButton}
+              aria-expanded={expanded}
+              aria-controls={panelId}
+              aria-label={t(
+                expanded ? 'pages.history.collapseGroupAria' : 'pages.history.expandGroupAria',
+                { title: event.animeTitle },
+              )}
+              onClick={() => setExpanded((prev) => !prev)}
+            >
+              <ChevronDownIcon size={16} strokeWidth={2.5} className={styles.bingeChevron} />
+            </button>
+          </span>
+        </div>
       </div>
+      {expanded && (
+        <div id={panelId} className={styles.bingePanel}>
+          <ul
+            className={styles.bingeEpisodeList}
+            aria-label={t('pages.history.sessionEpisodesAria', { title: event.animeTitle })}
+          >
+            {event.episodes.map((ep) => (
+              <li key={`${ep.animeId}-${ep.timestamp}-${ep.episode}`} className={styles.bingeEpisodeRow}>
+                <span className={styles.bingeEpisodeLabel}>
+                  <span>{t('pages.history.episodeN', { ep: ep.episode })}</span>
+                  {ep.isLastEpisode && <span className={styles.completedMark} />}
+                </span>
+                <div className={styles.cardRightCol}>
+                  <time className={styles.bingeEpisodeTime}>{ep.timeText}</time>
+                  {renderScoreCol(ep, navigate, t)}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
@@ -350,7 +432,7 @@ function CompletedSeriesCard({ event, onOpen, navigate, instant = false }) {
   );
 }
 
-function DaySection({ date, events, onOpen, navigate, instant = false }) {
+function DaySection({ date, events, onOpen, navigate, instant = false, groupConsecutive = true }) {
   const { t, i18n: activeI18n } = useTranslation();
   const dateLocale = activeI18n.language?.startsWith('en') ? 'en-US' : 'es';
   const completedEvents = events.filter((event) => event.type === 'completed');
@@ -389,7 +471,7 @@ function DaySection({ date, events, onOpen, navigate, instant = false }) {
     const rawEpisodes = events
       .filter((event) => event.type === 'episode')
       .filter((event) => !completedSeriesAnimeIds.has(event.animeId));
-    return buildEpisodeCards(rawEpisodes, completedAnimeIds, highestEpisode);
+    return buildEpisodeCards(rawEpisodes, completedAnimeIds, highestEpisode, groupConsecutive);
   })();
 
   const totalEpisodeCount = episodeCards.reduce(
@@ -436,7 +518,7 @@ function DaySection({ date, events, onOpen, navigate, instant = false }) {
         {episodeCards.map((card) =>
           card.type === 'binge' ? (
             <BingeCard
-              key={`binge-${card.animeId}-${card.startEp}`}
+              key={`binge-${card.animeId}-${card.firstTimestamp}-${card.startEp}`}
               event={card}
               onOpen={() => onOpen(card.animeId)}
               navigate={navigate}
@@ -629,6 +711,7 @@ function History() {
   const { t } = useTranslation();
   const titleLanguage = useTitleLanguage();
   const { data } = useStore();
+  const groupHistoryEpisodes = data.settings?.groupHistoryEpisodes !== false;
   const navigate = useNavigate();
   const navType = useNavigationType();
   const isPop = navType === 'POP';
@@ -964,6 +1047,7 @@ function History() {
                 onOpen={openAnime}
                 navigate={navigate}
                 instant={isPop}
+                groupConsecutive={groupHistoryEpisodes}
               />
             ))}
           </div>

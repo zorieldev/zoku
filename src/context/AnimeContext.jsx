@@ -1,9 +1,11 @@
 import { createContext, useContext, useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import i18n from "../i18n";
 import { getAnimeDetails, getFullSeasonAnime, getCurrentSeasonAndYear, getAniListRateLimitCooldown, isAniListRateLimited, subscribeToAniListRateLimit } from "../services/api";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useStore } from "../hooks/useStore";
 import { useNetworkStatus } from "../hooks/useNetworkStatus";
+import { loadSeasonalCache, persistSeasonalCache } from "../services/seasonalCache";
 import { detectNewEpisodeAirDates } from "../utils/recentEpisodes";
 import { detectAnimeMetadataEvents, mergeDetectedInboxEvents } from "../utils/activityEvents";
 import { REMOTE_METADATA_FIELDS } from "../hooks/useAnimeMetadataSync";
@@ -44,6 +46,8 @@ export function AnimeProvider({ children }) {
   const isFetching = useRef(false);
   const detailRequestsRef = useRef(new Map());
   const initialHydrationDoneRef = useRef(false);
+  const migratedLegacySeasonalRef = useRef(false);
+  const diskCacheLoadedRef = useRef(false);
   const historicalSeasonCache = useRef(new Map());
   const [historicalCacheVersion, setHistoricalCacheVersion] = useState(0);
 
@@ -89,6 +93,25 @@ export function AnimeProvider({ children }) {
     initialHydrationDoneRef.current = true;
   }, [storeLoading, storeData?.settings?.seasonalCache, storeData?.settings?.lastSeasonalFetch, storeData?.myAnimes]);
 
+  const persistAndStampSeasonal = useCallback(
+    (items, timestamp) => {
+      void persistSeasonalCache({
+        data: items || [],
+        timestamp,
+      }).then((persisted) => {
+        if (typeof setSettings !== "function") return;
+        void setSettings((prev) => {
+          const next = { ...(prev || {}), lastSeasonalFetch: timestamp };
+          if (persisted) {
+            delete next.seasonalCache;
+          }
+          return next;
+        });
+      });
+    },
+    [setSettings],
+  );
+
   const fetchSeasonal = useCallback(async () => {
     if (isFetching.current) return;
     if (!isOnline) {
@@ -105,16 +128,7 @@ export function AnimeProvider({ children }) {
       lastFetchRef.current = now;
       setLastFetch(now);
       setError(null);
-      if (typeof setSettings === "function") {
-        void setSettings((prev) => ({
-          ...(prev || {}),
-          lastSeasonalFetch: now,
-          seasonalCache: {
-            data: data || [],
-            timestamp: now,
-          },
-        }));
-      }
+      persistAndStampSeasonal(data, now);
     } catch (fetchError) {
       console.error("Failed to fetch seasonal anime:", fetchError);
       const isCustomAniListError =
@@ -126,7 +140,7 @@ export function AnimeProvider({ children }) {
       isFetching.current = false;
       setLoading(false);
     }
-  }, [isOnline, setSettings]);
+  }, [isOnline, persistAndStampSeasonal]);
 
   const fetchSeasonAnime = useCallback(
     async (seasonParam, yearParam) => {
@@ -160,16 +174,7 @@ export function AnimeProvider({ children }) {
         const now = Date.now();
         lastFetchRef.current = now;
         setLastFetch(now);
-        if (typeof setSettings === "function") {
-          void setSettings((prev) => ({
-            ...(prev || {}),
-            lastSeasonalFetch: now,
-            seasonalCache: {
-              data: data || [],
-              timestamp: now,
-            },
-          }));
-        }
+        persistAndStampSeasonal(data, now);
       } else {
         // Temporada histórica: GUARDAR ÚNICAMENTE EN MEMORIA RAM (no en zoku-data.json)
         if (historicalSeasonCache.current.size >= 15) {
@@ -185,7 +190,7 @@ export function AnimeProvider({ children }) {
 
       return data || [];
     },
-    [isOnline, seasonalAnime, setSettings]
+    [isOnline, seasonalAnime, persistAndStampSeasonal]
   );
 
   const getCachedSeasonAnime = useCallback(
@@ -235,9 +240,55 @@ export function AnimeProvider({ children }) {
       lastFetchRef.current = cachedTimestamp;
       setLastFetch(cachedTimestamp);
       setLoading(false);
-    }
 
-    if (!isCacheFresh) {
+      if (isTauri() && !migratedLegacySeasonalRef.current) {
+        migratedLegacySeasonalRef.current = true;
+        void persistSeasonalCache({
+          data: cachedSeasonal.data,
+          timestamp: cachedTimestamp || now,
+        }).then((persisted) => {
+          if (!persisted) {
+            migratedLegacySeasonalRef.current = false;
+            return;
+          }
+          if (typeof setSettings === "function") {
+            void setSettings((prev) => {
+              if (!prev || !("seasonalCache" in prev)) return prev;
+              const next = { ...prev };
+              delete next.seasonalCache;
+              return next;
+            });
+          }
+        });
+      }
+
+      if (!isCacheFresh) {
+        fetchSeasonal();
+      }
+    } else if (!diskCacheLoadedRef.current) {
+      if (isTauri()) {
+        void (async () => {
+          const diskCache = await loadSeasonalCache();
+          if (!mounted) return;
+          diskCacheLoadedRef.current = true;
+          const diskHasData = Array.isArray(diskCache?.data) && diskCache.data.length > 0;
+          const diskTs = Number(diskCache?.timestamp || 0);
+          const diskFresh = diskHasData && (Date.now() - diskTs < SEASONAL_CACHE_DURATION);
+          if (diskHasData) {
+            setSeasonalAnime(diskCache.data);
+            lastFetchRef.current = diskTs;
+            setLastFetch(diskTs);
+            setLoading(false);
+          }
+          if (!diskFresh) {
+            fetchSeasonal();
+          }
+        })();
+      } else {
+        diskCacheLoadedRef.current = true;
+        fetchSeasonal();
+      }
+    } else if (shouldRefresh()) {
       fetchSeasonal();
     }
 
@@ -259,7 +310,7 @@ export function AnimeProvider({ children }) {
       mounted = false;
       unlisten?.();
     };
-  }, [storeLoading, fetchSeasonal, shouldRefresh, storeData?.settings?.seasonalCache, storeData?.settings?.lastSeasonalFetch]);
+  }, [storeLoading, fetchSeasonal, shouldRefresh, setSettings, storeData?.settings?.seasonalCache, storeData?.settings?.lastSeasonalFetch]);
   
   useEffect(() => {
     if (storeLoading || !seasonalAnime.length) return;
@@ -552,6 +603,10 @@ export function AnimeProvider({ children }) {
   );
 
   return <AnimeContext.Provider value={value}>{children}</AnimeContext.Provider>;
+}
+
+export function useOptionalAnime() {
+  return useContext(AnimeContext);
 }
 
 export function useAnime() {

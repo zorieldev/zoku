@@ -975,6 +975,14 @@ const Configuration = () => {
                       ]}
                     />
                   </SettingRow>
+
+                  <SettingsSwitch
+                    id="group-history-episodes"
+                    title={t('config.general.groupHistoryTitle')}
+                    description={t('config.general.groupHistoryDesc')}
+                    checked={draft.groupHistoryEpisodes}
+                    onChange={(value) => change('groupHistoryEpisodes', value)}
+                  />
                 </SettingsGroup>
 
                 <SettingsGroup title={t('config.general.cardSystem')}>

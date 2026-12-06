@@ -2,6 +2,7 @@ import { useMemo, useCallback } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useStore } from "../../hooks/useStore";
+import { useOptionalAnime } from "../../context/AnimeContext";
 import { useTitleLanguage } from "../../hooks/useTitleLanguage";
 import {
   computeBaseStats,
@@ -178,8 +179,12 @@ function Stats() {
     [data?.myAnimes, activeOrigin, titleLanguage],
   );
 
+  const animeContext = useOptionalAnime();
   const seasonalCatalog =
-    data?.settings?.seasonalCache?.data || data?.lastSeasonalCatalog || EMPTY_SEASONAL_CATALOG;
+    (animeContext?.seasonalAnime?.length ? animeContext.seasonalAnime : null) ||
+    data?.settings?.seasonalCache?.data ||
+    data?.lastSeasonalCatalog ||
+    EMPTY_SEASONAL_CATALOG;
 
   const activeTabStats = useMemo(() => {
     switch (activeTab) {

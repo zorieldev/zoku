@@ -87,15 +87,61 @@ export function useDragScroll(scrollRef, options = {}) {
     const el = scrollRef.current;
     if (!el) return;
 
+    let cachedMaxScroll = null;
+    let lastMetricsAt = 0;
+
+    const refreshMetrics = () => {
+      cachedMaxScroll = Math.max(
+        0,
+        isHorizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight,
+      );
+      lastMetricsAt = performance.now();
+    };
+
+    refreshMetrics();
+
+    let resizeObserver = null;
+    let observedChild = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(refreshMetrics);
+      resizeObserver.observe(el);
+      if (el.firstElementChild) {
+        observedChild = el.firstElementChild;
+        resizeObserver.observe(observedChild);
+      }
+    }
+
+    let mutationObserver = null;
+    if (typeof MutationObserver !== 'undefined') {
+      mutationObserver = new MutationObserver(() => {
+        if (resizeObserver && el.firstElementChild !== observedChild) {
+          if (observedChild) {
+            resizeObserver.unobserve(observedChild);
+          }
+          observedChild = el.firstElementChild || null;
+          if (observedChild) {
+            resizeObserver.observe(observedChild);
+          }
+        }
+        refreshMetrics();
+      });
+      mutationObserver.observe(el, { childList: true });
+    }
+
     const handleScroll = () => {
       if (isRestoring.current) return;
       const normalizedPath = normalizeScrollPathname(location.pathname);
       const historyKey = `${normalizedPath}-${id}`;
       const currentScroll = isHorizontal ? el.scrollLeft : el.scrollTop;
-      const maxScroll = Math.max(
-        0,
-        isHorizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight,
-      );
+      const now = performance.now();
+      if (
+        cachedMaxScroll === null ||
+        (!resizeObserver && now - lastMetricsAt > 120) ||
+        currentScroll > cachedMaxScroll
+      ) {
+        refreshMetrics();
+      }
+      const maxScroll = cachedMaxScroll;
       const safeScroll = Math.max(0, Math.min(currentScroll, maxScroll));
       const isBottom = maxScroll > 0 && safeScroll >= maxScroll - 4;
 
@@ -110,7 +156,11 @@ export function useDragScroll(scrollRef, options = {}) {
     };
 
     el.addEventListener('scroll', handleScroll, { passive: true });
-    return () => el.removeEventListener('scroll', handleScroll);
+    return () => {
+      el.removeEventListener('scroll', handleScroll);
+      mutationObserver?.disconnect();
+      resizeObserver?.disconnect();
+    };
   }, [location.pathname, scrollRef, id, isHorizontal]);
 
   useLayoutEffect(() => {
@@ -426,15 +476,11 @@ export function useDragScroll(scrollRef, options = {}) {
       if (deltaMain === 0 && !rb.active) return;
 
       const scrollEl = state.scrollEl;
-      const currentMax = isHorizontal
-        ? scrollEl.scrollWidth - scrollEl.clientWidth
-        : scrollEl.scrollHeight - scrollEl.clientHeight;
-      const maxScroll = Math.max(0, currentMax);
-      state.maxScroll = maxScroll;
+      let maxScroll = Math.max(0, state.maxScroll || 0);
 
       const now = performance.now();
       const elapsed = Math.max(1, now - state.lastTime);
-      const dimension = isHorizontal ? scrollEl.clientWidth : scrollEl.clientHeight;
+      let dimension = state.dimension || 1;
       const currentScroll = isHorizontal ? scrollEl.scrollLeft : scrollEl.scrollTop;
 
       if (state.overscroll > 0) {
@@ -477,6 +523,17 @@ export function useDragScroll(scrollRef, options = {}) {
         state.velocity = 0;
       } else {
         const intendedScroll = currentScroll - deltaMain;
+        if (intendedScroll > maxScroll) {
+          const freshDimension = isHorizontal ? scrollEl.clientWidth : scrollEl.clientHeight;
+          const freshMax = Math.max(
+            0,
+            (isHorizontal ? scrollEl.scrollWidth : scrollEl.scrollHeight) - freshDimension,
+          );
+          state.dimension = freshDimension;
+          state.maxScroll = freshMax;
+          dimension = freshDimension || 1;
+          maxScroll = freshMax;
+        }
         if (intendedScroll < 0) {
           if (isHorizontal) scrollEl.scrollLeft = 0;
           else scrollEl.scrollTop = 0;
@@ -607,9 +664,8 @@ export function useDragScroll(scrollRef, options = {}) {
         prevY: event.clientY,
         lastTime: performance.now(),
         scrollStart: currentScroll,
-        maxScroll: isHorizontal
-          ? scrollEl.scrollWidth - scrollEl.clientWidth
-          : scrollEl.scrollHeight - scrollEl.clientHeight,
+        dimension: 0,
+        maxScroll: 0,
         lastScroll: currentScroll,
         didDrag: false,
         velocity: 0,
@@ -646,6 +702,13 @@ export function useDragScroll(scrollRef, options = {}) {
         if (Math.abs(deltaMain) < DRAG_SCROLL_THRESHOLD) return;
 
         state.didDrag = true;
+        const dimension = isHorizontal ? state.scrollEl.clientWidth : state.scrollEl.clientHeight;
+        const maxScroll = Math.max(
+          0,
+          (isHorizontal ? state.scrollEl.scrollWidth : state.scrollEl.scrollHeight) - dimension,
+        );
+        state.dimension = dimension;
+        state.maxScroll = maxScroll;
         if (document.activeElement && document.activeElement !== document.body) {
           document.activeElement.blur();
         }
@@ -653,9 +716,6 @@ export function useDragScroll(scrollRef, options = {}) {
         state.scrollEl.classList.add('is-drag-scrolling');
         state.scrollEl.setPointerCapture?.(event.pointerId);
 
-        state.maxScroll = isHorizontal
-          ? state.scrollEl.scrollWidth - state.scrollEl.clientWidth
-          : state.scrollEl.scrollHeight - state.scrollEl.clientHeight;
         state.lastTime = performance.now();
         state.prevX = event.clientX;
         state.prevY = event.clientY;

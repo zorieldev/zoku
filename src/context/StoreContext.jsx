@@ -1,5 +1,6 @@
 import {
   createContext,
+  useContext,
   useState,
   useEffect,
   useCallback,
@@ -10,6 +11,8 @@ import {
 import { invoke } from '@tauri-apps/api/core';
 import i18n, { normalizeUiLanguage, setUiLanguage } from '../i18n';
 import { getStore, setStore, setStoreValues, clearStore, saveStore } from '../services/store';
+import { clearSeasonalCache } from '../services/seasonalCache';
+import { hydrateLocalFilesFromAnimes } from '../utils/localFilesPersistence';
 import { createRecentActivityService } from '../services/recentActivity';
 import { normalizeUserPreferences } from '../utils/userPreferences';
 import { buildPlayerConfig, isValidPlayerConfig } from '../utils/playerDetection';
@@ -27,6 +30,20 @@ import { markTiming } from '../utils/devTiming';
 
 export const StoreContext = createContext();
 export const TitleLanguageContext = createContext(null);
+export const RecentActivityServiceContext = createContext(null);
+
+const NOOP_ACTIVITY_SUBSCRIBE = () => () => {};
+const NOOP_ACTIVITY_SNAPSHOT = () => null;
+
+export function useRecentActivity() {
+  const service = useContext(RecentActivityServiceContext);
+  const snapshot = useSyncExternalStore(
+    service ? service.subscribe : NOOP_ACTIVITY_SUBSCRIBE,
+    service ? service.getSnapshot : NOOP_ACTIVITY_SNAPSHOT,
+    service ? service.getSnapshot : NOOP_ACTIVITY_SNAPSHOT,
+  );
+  return service ? snapshot : null;
+}
 
 const DEFAULT_PLAYBACK_BAR_CONFIG = {
   showInfo: true,
@@ -136,11 +153,6 @@ export function StoreProvider({ children }) {
     activityServiceRef.current = createRecentActivityService();
   }
   const activityService = activityServiceRef.current;
-  const recentActivity = useSyncExternalStore(
-    activityService.subscribe,
-    activityService.getSnapshot,
-    activityService.getSnapshot,
-  );
   const clearAllDataPromiseRef = useRef(null);
   const dataResetParticipants = useRef(new Set());
   const registerDataReset = useCallback((reset) => {
@@ -247,17 +259,17 @@ export function StoreProvider({ children }) {
       try {
         const [folderPathValue, myAnimesValue, localFilesValue, inboxItemsValue, settingsValue] =
           await Promise.all([
-            getStore('folderPath'),
-            getStore('myAnimes'),
-            getStore('localFiles'),
-            getStore('inboxItems'),
-            getStore('settings'),
+            getStore('folderPath', { clone: false }),
+            getStore('myAnimes', { clone: false }),
+            getStore('localFiles', { clone: false }),
+            getStore('inboxItems', { clone: false }),
+            getStore('settings', { clone: false }),
           ]);
         const folderPath = folderPathValue || '';
         if (scopeGenerationRef.current === scopeGeneration) requestedScopeRootRef.current = normalizeLibraryPath(folderPath);
         const myAnimes = myAnimesValue || {};
         const normalizedMyAnimes = normalizeStoredAnimeKeys(myAnimes);
-        const localFiles = localFilesValue || {};
+        const localFiles = hydrateLocalFilesFromAnimes(localFilesValue || {}, normalizedMyAnimes);
         const rawInboxItems = Array.isArray(inboxItemsValue) ? inboxItemsValue : [];
         const settings = normalizeSettings(settingsValue, folderPath);
         const canonicalFolderPath =
@@ -573,6 +585,7 @@ export function StoreProvider({ children }) {
               resetStage = 'main';
               await clearStore();
               mainCleared = true;
+              void clearSeasonalCache();
               const clearedData = {
                 folderPath: '',
                 myAnimes: {},
@@ -836,7 +849,6 @@ export function StoreProvider({ children }) {
       clearAllData,
       retryLibraryScope,
       reloadStore,
-      recentActivity,
       getActivityScopeToken,
       recordActivityOpen,
       recordActivitySnapshot,
@@ -865,7 +877,6 @@ export function StoreProvider({ children }) {
       clearAllData,
       retryLibraryScope,
       reloadStore,
-      recentActivity,
       getActivityScopeToken,
       recordActivityOpen,
       recordActivitySnapshot,
@@ -882,8 +893,10 @@ export function StoreProvider({ children }) {
   const titleLanguage = normalizeTitleLanguage(data.settings?.titleLanguage);
 
   return (
-    <TitleLanguageContext.Provider value={titleLanguage}>
-      <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
-    </TitleLanguageContext.Provider>
+    <RecentActivityServiceContext.Provider value={activityService}>
+      <TitleLanguageContext.Provider value={titleLanguage}>
+        <StoreContext.Provider value={value}>{children}</StoreContext.Provider>
+      </TitleLanguageContext.Provider>
+    </RecentActivityServiceContext.Provider>
   );
 }

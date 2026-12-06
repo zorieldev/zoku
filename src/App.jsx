@@ -32,8 +32,10 @@ import {
   HistoryPage,
   StatsPage,
   TorrentRoutePage,
-  preloadSidebarRoutes,
+  preloadRoute,
 } from "./utils/lazyPages";
+
+const STAGGERED_SIDEBAR_ROUTES = ["/history", "/stats", "/torrents", "/configuration"];
 
 function AppShell() {
   const { t } = useTranslation();
@@ -47,16 +49,38 @@ function AppShell() {
 
   useEffect(() => {
     if (loading || isAutoOnboarding) return undefined;
-    if (typeof window.requestIdleCallback === "function") {
-      const idleId = window.requestIdleCallback(() => {
-        preloadSidebarRoutes();
-      }, { timeout: 1500 });
-      return () => window.cancelIdleCallback(idleId);
-    }
-    const timerId = window.setTimeout(() => {
-      preloadSidebarRoutes();
-    }, 250);
-    return () => window.clearTimeout(timerId);
+    let cancelled = false;
+    let stepTimerId = null;
+    let idleId = null;
+    let index = 0;
+
+    const scheduleNext = () => {
+      if (cancelled || index >= STAGGERED_SIDEBAR_ROUTES.length) return;
+      const runStep = () => {
+        if (cancelled) return;
+        preloadRoute(STAGGERED_SIDEBAR_ROUTES[index]);
+        index += 1;
+        if (index < STAGGERED_SIDEBAR_ROUTES.length) {
+          stepTimerId = window.setTimeout(scheduleNext, 350);
+        }
+      };
+
+      if (typeof window.requestIdleCallback === "function") {
+        idleId = window.requestIdleCallback(runStep);
+      } else {
+        stepTimerId = window.setTimeout(runStep, 200);
+      }
+    };
+
+    const initialTimerId = window.setTimeout(scheduleNext, 4000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initialTimerId);
+      if (stepTimerId !== null) window.clearTimeout(stepTimerId);
+      if (idleId !== null && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleId);
+      }
+    };
   }, [loading, isAutoOnboarding]);
 
   if (loading) {

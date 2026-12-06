@@ -1,10 +1,123 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { useOptionalUpdater } from '../../context/UpdaterContext';
 import { ZOKU_RELEASES_URL } from '../../services/updater';
+import { parseReleaseNotesMarkdown } from '../../utils/releaseNotesMarkdown';
 import { AlertCircleIcon, CloseIcon, LinkIcon } from '../icons';
 import styles from './UpdateModal.module.css';
+
+function renderInlineTokens(tokens, keyPrefix, onOpenLink) {
+  return tokens.map((token, index) => {
+    const key = `${keyPrefix}-${index}`;
+    if (token.type === 'strong') {
+      return (
+        <strong key={key} className={styles.mdStrong}>
+          {renderInlineTokens(token.children, key, onOpenLink)}
+        </strong>
+      );
+    }
+    if (token.type === 'em') {
+      return (
+        <em key={key} className={styles.mdEm}>
+          {renderInlineTokens(token.children, key, onOpenLink)}
+        </em>
+      );
+    }
+    if (token.type === 'code') {
+      return (
+        <code key={key} className={styles.mdInlineCode}>
+          {token.text}
+        </code>
+      );
+    }
+    if (token.type === 'link') {
+      return (
+        <a
+          key={key}
+          href={token.href}
+          target="_blank"
+          rel="noreferrer noopener"
+          className={styles.mdLink}
+          onClick={(event) => void onOpenLink(event, token.href)}
+        >
+          {token.label}
+        </a>
+      );
+    }
+    return <Fragment key={key}>{token.text}</Fragment>;
+  });
+}
+
+function renderLinesWithBreaks(lines, keyPrefix, onOpenLink) {
+  return lines.map((lineTokens, lineIndex) => (
+    <Fragment key={`${keyPrefix}-line-${lineIndex}`}>
+      {lineIndex > 0 && <br />}
+      {renderInlineTokens(lineTokens, `${keyPrefix}-line-${lineIndex}`, onOpenLink)}
+    </Fragment>
+  ));
+}
+
+function renderMarkdownBlocks(blocks, onOpenLink) {
+  return blocks.map((block, index) => {
+    const key = `block-${index}`;
+
+    if (block.type === 'heading') {
+      if (block.level <= 2) {
+        return (
+          <h3 key={key} className={styles.mdHeading}>
+            {renderInlineTokens(block.tokens, key, onOpenLink)}
+          </h3>
+        );
+      }
+      return (
+        <h4 key={key} className={styles.mdSubheading}>
+          {renderInlineTokens(block.tokens, key, onOpenLink)}
+        </h4>
+      );
+    }
+
+    if (block.type === 'codeBlock') {
+      return (
+        <pre key={key} className={styles.mdCodeBlock}>
+          <code>{block.code}</code>
+        </pre>
+      );
+    }
+
+    if (block.type === 'hr') {
+      return <hr key={key} className={styles.mdDivider} />;
+    }
+
+    if (block.type === 'blockquote') {
+      return (
+        <blockquote key={key} className={styles.mdQuote}>
+          {renderLinesWithBreaks(block.lines, key, onOpenLink)}
+        </blockquote>
+      );
+    }
+
+    if (block.type === 'list') {
+      const ListTag = block.ordered ? 'ol' : 'ul';
+      const listClassName = block.ordered ? styles.mdOrderedList : styles.mdList;
+      return (
+        <ListTag key={key} className={listClassName}>
+          {block.items.map((itemTokens, itemIndex) => (
+            <li key={`${key}-item-${itemIndex}`}>
+              {renderInlineTokens(itemTokens, `${key}-item-${itemIndex}`, onOpenLink)}
+            </li>
+          ))}
+        </ListTag>
+      );
+    }
+
+    return (
+      <p key={key} className={styles.mdParagraph}>
+        {renderLinesWithBreaks(block.lines, key, onOpenLink)}
+      </p>
+    );
+  });
+}
 
 export function UpdateModal() {
   const { t } = useTranslation();
@@ -16,6 +129,10 @@ export function UpdateModal() {
 
   const isOpen = Boolean(updater?.isModalOpen && updater?.availableUpdate);
   const availableUpdate = updater?.availableUpdate;
+  const parsedNotes = useMemo(
+    () => parseReleaseNotesMarkdown(availableUpdate?.body || ''),
+    [availableUpdate?.body],
+  );
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -72,6 +189,17 @@ export function UpdateModal() {
     }
   };
 
+  const handleOpenNoteLink = async (event, href) => {
+    event.preventDefault();
+    setOpenError('');
+    try {
+      await openUrl(href);
+    } catch (error) {
+      console.error('[UpdateModal] No se pudo abrir enlace de release notes:', error);
+      setOpenError(t('updater.errors.openReleasesFailed'));
+    }
+  };
+
   return (
     <dialog
       ref={dialogRef}
@@ -112,7 +240,11 @@ export function UpdateModal() {
           <span className={styles.notesBadge}>v{availableUpdate.version}</span>
         </div>
         <div className={styles.notesBody}>
-          {availableUpdate.body || t('updater.modal.noNotes')}
+          {parsedNotes.length > 0 ? (
+            renderMarkdownBlocks(parsedNotes, handleOpenNoteLink)
+          ) : (
+            <p className={styles.mdEmpty}>{t('updater.modal.noNotes')}</p>
+          )}
         </div>
       </div>
 

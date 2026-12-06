@@ -13,7 +13,7 @@
   -webkit-user-select: none;
   box-shadow: var(--shadow-md);
   content-visibility: auto;
-  contain-intrinsic-size: auto 280px;
+  contain-intrinsic-size: auto 310px;
   animation: cardIn var(--dur-ghost) var(--ease-out) backwards;
   animation-delay: 0.24s;
   transition:
@@ -80,7 +80,6 @@
   -webkit-user-select: none;
   -webkit-user-drag: none;
   pointer-events: none;
-  will-change: transform;
   transition:
     transform var(--transition-hover-out-card),
     filter var(--transition-hover-out-fast);

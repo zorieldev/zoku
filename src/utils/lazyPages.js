@@ -49,10 +49,3 @@ export function preloadRoute(path) {
   if (!loader) return;
   void loader().catch(() => {});
 }
-
-export function preloadSidebarRoutes() {
-  preloadRoute("/history");
-  preloadRoute("/stats");
-  preloadRoute("/torrents");
-  preloadRoute("/configuration");
-}

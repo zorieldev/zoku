@@ -1,18 +1,51 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getPlaybackCardPresentation } from '../../utils/playbackCardPresentation';
+import { usePlaybackTelemetry } from '../../context/PlaybackContext';
 import Tooltip from '../ui/Tooltip';
 import styles from './PlaybackStatusBar.module.css';
+
+function matchesSnapshotEpisode(snapshot, episode) {
+  if (!snapshot || !episode) return false;
+  if (Boolean(snapshot.isLocal) !== Boolean(episode.isLocal)) return false;
+  if (snapshot.isLocal) return snapshot.filePath === episode.filePath;
+  return (
+    String(snapshot.animeId) === String(episode.animeId) &&
+    snapshot.epNumber === episode.epNumber &&
+    snapshot.filePath === episode.filePath
+  );
+}
 
 // Este reloj actualiza solo la región de telemetría; nunca ejecuta I/O del reproductor.
 export default function PlaybackTelemetry({ episode, showTimer, showProgressBar, active, announcementIdentity, thresholdPercent = episode?.thresholdPercent ?? 80, automaticMarking = true }) {
   const { t } = useTranslation();
   const [now, setNow] = useState(() => performance.now());
   const [visible, setVisible] = useState(() => !document.hidden);
-  const source = episode?.liveTelemetry || episode?.estimatedWatch;
+  const liveSnapshot = usePlaybackTelemetry();
+  const lastMatchedSnapshotRef = useRef(null);
+  let resolvedSnapshot = null;
+  if (matchesSnapshotEpisode(liveSnapshot, episode)) {
+    lastMatchedSnapshotRef.current = liveSnapshot;
+    resolvedSnapshot = liveSnapshot;
+  } else if (liveSnapshot === null && matchesSnapshotEpisode(lastMatchedSnapshotRef.current, episode)) {
+    resolvedSnapshot = lastMatchedSnapshotRef.current;
+  } else {
+    lastMatchedSnapshotRef.current = null;
+  }
+  const effectiveEpisode = resolvedSnapshot
+    ? {
+        ...episode,
+        status: resolvedSnapshot.status,
+        targetWatchDurationMs: resolvedSnapshot.targetWatchDurationMs,
+        thresholdPercent: resolvedSnapshot.thresholdPercent,
+        estimatedWatch: resolvedSnapshot.estimatedWatch,
+        liveTelemetry: resolvedSnapshot.liveTelemetry,
+      }
+    : episode;
+  const source = effectiveEpisode?.liveTelemetry || effectiveEpisode?.estimatedWatch;
   const timestamp = source?.receivedAtMonotonic ?? source?.updatedAt;
   const sourceAge = source?.sampleAgeMs || 0;
-  const presentation = getPlaybackCardPresentation(episode, Math.max(now, performance.now()));
+  const presentation = getPlaybackCardPresentation(effectiveEpisode, Math.max(now, performance.now()));
   const { valid, tick, expiresAt: expiryAt } = presentation;
   const identity = `${episode?.animeId}:${episode?.epNumber}:${episode?.filePath}`;
   const showThreshold = presentation.mode === 'telemetry' && automaticMarking &&

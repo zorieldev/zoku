@@ -54,21 +54,75 @@ function normalizeError(error) {
   return errorFor(code);
 }
 
-/**
- * Serializacion canonica para comparar documentos sin depender del orden de claves.
- */
-function sortedJson(value) {
-  return JSON.stringify(value, (key, nested) => {
-    if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
-      return Object.keys(nested)
-        .sort()
-        .reduce((result, name) => {
-          result[name] = nested[name];
-          return result;
-        }, {});
+function stringArraysEqual(first, second) {
+  if (first === second) return true;
+  if (!Array.isArray(first) || !Array.isArray(second) || first.length !== second.length) {
+    return false;
+  }
+  for (let i = 0; i < first.length; i += 1) {
+    if (first[i] !== second[i]) return false;
+  }
+  return true;
+}
+
+function activityEntriesEqual(first, second) {
+  if (first === second) return true;
+  if (!Array.isArray(first) || !Array.isArray(second) || first.length !== second.length) {
+    return false;
+  }
+  for (let i = 0; i < first.length; i += 1) {
+    const a = first[i];
+    const b = second[i];
+    if (a === b) continue;
+    if (
+      !a ||
+      !b ||
+      a.rootKey !== b.rootKey ||
+      a.relativePath !== b.relativePath ||
+      a.fileName !== b.fileName ||
+      a.at !== b.at ||
+      (a.animeId ?? null) !== (b.animeId ?? null) ||
+      (a.episodeNumber ?? null) !== (b.episodeNumber ?? null)
+    ) {
+      return false;
     }
-    return nested;
-  });
+  }
+  return true;
+}
+
+function baselinesEqual(first, second) {
+  if (first === second) return true;
+  if (first == null || second == null) return first == null && second == null;
+  if (first.rootKey !== second.rootKey) return false;
+  const aFiles = first.files;
+  const bFiles = second.files;
+  if (aFiles === bFiles) return true;
+  if (!Array.isArray(aFiles) || !Array.isArray(bFiles) || aFiles.length !== bFiles.length) {
+    return false;
+  }
+  for (let i = 0; i < aFiles.length; i += 1) {
+    const a = aFiles[i];
+    const b = bFiles[i];
+    if (a === b) continue;
+    if (!a || !b || a.relativePath !== b.relativePath || a.ready !== b.ready) return false;
+  }
+  return true;
+}
+
+/**
+ * Comparación estructural O(N) para evitar serializaciones y copias ordenadas en el hilo principal.
+ */
+function areRecentActivityDocsEqual(first, second) {
+  if (first === second) return true;
+  if (!first || !second) return false;
+  return (
+    first.version === second.version &&
+    activityEntriesEqual(first.opened, second.opened) &&
+    activityEntriesEqual(first.available, second.available) &&
+    baselinesEqual(first.baseline, second.baseline) &&
+    stringArraysEqual(first.cleared?.opened, second.cleared?.opened) &&
+    stringArraysEqual(first.cleared?.available, second.cleared?.available)
+  );
 }
 
 function normalizeTimeout(value, fallback = DEFAULT_TIMEOUT_MS) {
@@ -237,8 +291,7 @@ export function createRecentActivityService({
     }
     const value = produced.value;
 
-    const candidateKey = sortedJson(candidate);
-    if (candidateKey === sortedJson(durable)) {
+    if (areRecentActivityDocsEqual(candidate, durable)) {
       if (pendingDoc !== null) {
         pendingDoc = null;
         saveError = null;

@@ -16,6 +16,7 @@ export function projectSettings(settings = {}) {
     closeBehavior: settings.closeBehavior === 'exit' ? 'exit' : 'tray',
     watchMarkingMode: settings.watchMarkingMode === 'manual' ? 'manual' : 'automatic',
     completionCleanupPrompt: normalizeCompletionCleanupPrompt(settings.completionCleanupPrompt),
+    groupHistoryEpisodes: settings.groupHistoryEpisodes !== false,
     rememberViewAndSort: settings.libraryPreferences?.rememberViewAndSort !== false,
     playerConfig: isValidPlayerConfig(settings.playerConfig) ? buildPlayerConfig(settings.playerConfig) : null,
     playbackStatusBarHidden: Boolean(settings.playbackStatusBarHidden),

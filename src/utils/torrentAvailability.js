@@ -82,6 +82,48 @@ export function getEpisodeTorrentAvailabilityMap({ episodes = [], anime, torrent
 
 const availabilityCache = new Map();
 const MAX_AVAILABILITY_CACHE_SIZE = 1000;
+const feedIndexCache = new WeakMap();
+
+function getIndexedTorrentFeed(safeItems) {
+  if (safeItems.length > 0) {
+    const cached = feedIndexCache.get(safeItems);
+    if (
+      cached &&
+      cached.length === safeItems.length &&
+      cached.first === safeItems[0] &&
+      cached.last === safeItems[safeItems.length - 1]
+    ) {
+      return cached.entry;
+    }
+  }
+
+  const torrentsByEp = new Map();
+  const feedSigParts = [];
+  safeItems.forEach((item) => {
+    feedSigParts.push(item.title || item.guid || item.link || '');
+    const detectedEp = extractEpisodeNumber(item.title, []);
+    if (detectedEp === null) return;
+    if (!torrentsByEp.has(detectedEp)) torrentsByEp.set(detectedEp, []);
+    torrentsByEp.get(detectedEp).push(item);
+  });
+
+  const entry = {
+    torrentsByEp,
+    itemsForFeed: safeItems,
+    feedSig: feedSigParts.join('||'),
+  };
+
+  if (safeItems.length > 0) {
+    feedIndexCache.set(safeItems, {
+      length: safeItems.length,
+      first: safeItems[0],
+      last: safeItems[safeItems.length - 1],
+      entry,
+    });
+  }
+
+  return entry;
+}
 
 export function getBatchEpisodeTorrentAvailability(
   episodes,
@@ -124,20 +166,7 @@ export function getBatchEpisodeTorrentAvailability(
         ? getItemsForFansub(assignedFansub)
         : (Array.isArray(episodeTorrentItems) ? episodeTorrentItems : torrentItems);
       const safeItems = Array.isArray(itemsForFeed) ? itemsForFeed : [];
-      const torrentsByEp = new Map();
-      const feedSigParts = [];
-      safeItems.forEach((item) => {
-        feedSigParts.push(item.title || item.guid || item.link || '');
-        const detectedEp = extractEpisodeNumber(item.title, []);
-        if (detectedEp === null) return;
-        if (!torrentsByEp.has(detectedEp)) torrentsByEp.set(detectedEp, []);
-        torrentsByEp.get(detectedEp).push(item);
-      });
-      indexedTorrentsByFeed.set(feedKey, {
-        torrentsByEp,
-        itemsForFeed: safeItems,
-        feedSig: feedSigParts.join('||'),
-      });
+      indexedTorrentsByFeed.set(feedKey, getIndexedTorrentFeed(safeItems));
     }
 
     const feedEntry = indexedTorrentsByFeed.get(feedKey);

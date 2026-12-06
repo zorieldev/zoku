@@ -30,9 +30,9 @@ const TORRENT_CACHE_STORAGE_KEY = 'zoku:torrent_feeds_cache:v1';
 
 function loadPersistedFeeds() {
   try {
-    if (typeof localStorage === 'undefined') return {};
+    if (typeof localStorage === 'undefined') return { feeds: {}, raw: null };
     const raw = localStorage.getItem(TORRENT_CACHE_STORAGE_KEY);
-    if (!raw) return {};
+    if (!raw) return { feeds: {}, raw: null };
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       // Sanear la forma: una entrada corrupta (items no-array) rompe a todos los
@@ -43,27 +43,36 @@ function loadPersistedFeeds() {
           sanitized[key] = feed;
         }
       });
-      return sanitized;
+      return { feeds: sanitized, raw };
     }
   } catch (e) {
     console.warn('[TorrentContext] Error loading cached torrent feeds:', e);
   }
-  return {};
+  return { feeds: {}, raw: null };
 }
 
-function savePersistedFeeds(feedsByKey) {
+function serializePersistedFeeds(feedsByKey) {
+  const toSave = {};
+  Object.entries(feedsByKey || {}).forEach(([key, feed]) => {
+    toSave[key] = {
+      key: feed.key,
+      fansub: feed.fansub,
+      lastFetch: feed.lastFetch,
+      items: (feed.items || []).slice(0, MAX_FEED_ITEMS),
+    };
+  });
+  return JSON.stringify(toSave);
+}
+
+function savePersistedFeeds(feedsByKey, lastSavedJsonRef = null) {
   try {
     if (typeof localStorage === 'undefined') return;
-    const toSave = {};
-    Object.entries(feedsByKey || {}).forEach(([key, feed]) => {
-      toSave[key] = {
-        key: feed.key,
-        fansub: feed.fansub,
-        lastFetch: feed.lastFetch,
-        items: (feed.items || []).slice(0, MAX_FEED_ITEMS),
-      };
-    });
-    localStorage.setItem(TORRENT_CACHE_STORAGE_KEY, JSON.stringify(toSave));
+    const serialized = serializePersistedFeeds(feedsByKey);
+    if (lastSavedJsonRef && serialized === lastSavedJsonRef.current) return;
+    localStorage.setItem(TORRENT_CACHE_STORAGE_KEY, serialized);
+    if (lastSavedJsonRef) {
+      lastSavedJsonRef.current = serialized;
+    }
   } catch (e) {
     console.warn('[TorrentContext] Error saving cached torrent feeds:', e);
   }
@@ -113,16 +122,20 @@ export function TorrentProvider({ children }) {
     [requiredFeeds],
   );
 
-  const [feedsByKey, setFeedsByKey] = useState(() => loadPersistedFeeds());
-  const [data, setData] = useState(() => {
-    const initial = loadPersistedFeeds();
-    return Object.values(initial).flatMap((feed) => feed.items || []);
-  });
+  const initialPersistedRef = useRef(null);
+  if (initialPersistedRef.current === null) {
+    initialPersistedRef.current = loadPersistedFeeds();
+  }
+  const initialFeeds = initialPersistedRef.current.feeds;
+
+  const [feedsByKey, setFeedsByKey] = useState(initialFeeds);
+  const [data, setData] = useState(() =>
+    Object.values(initialFeeds).flatMap((feed) => feed.items || []),
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [lastFetch, setLastFetch] = useState(() => {
-    const initial = loadPersistedFeeds();
-    const timestamps = Object.values(initial)
+    const timestamps = Object.values(initialFeeds)
       .map((f) => f.lastFetch || f.timestamp)
       .filter(Boolean);
     return timestamps.length > 0 ? Math.max(...timestamps) : null;
@@ -130,6 +143,8 @@ export function TorrentProvider({ children }) {
 
   const timerRef = useRef(null);
   const requestIdRef = useRef(0);
+  const ingestVersionRef = useRef(0);
+  const lastSavedJsonRef = useRef(initialPersistedRef.current.raw);
   const feedsRef = useRef(feedsByKey);
   const myAnimesRef = useRef(storeData.myAnimes);
   myAnimesRef.current = storeData.myAnimes;
@@ -163,7 +178,7 @@ export function TorrentProvider({ children }) {
     setError(null);
     setLastFetch(null);
     setIsLoading(false);
-    savePersistedFeeds({});
+    savePersistedFeeds({}, lastSavedJsonRef);
   }, []);
 
   useEffect(() => {
@@ -188,6 +203,7 @@ export function TorrentProvider({ children }) {
       }
 
       const requestId = ++requestIdRef.current;
+      const ingestVersionAtStart = ingestVersionRef.current;
       isLoadingRef.current = true;
       setIsLoading(true);
       setError(null);
@@ -291,7 +307,12 @@ export function TorrentProvider({ children }) {
         // siendo retenibles (mismo criterio que aplica el snapshot).
         const currentFeeds = feedsRef.current || {};
         const committedFeeds = {};
+        const hasConcurrentIngest = ingestVersionRef.current !== ingestVersionAtStart;
         Object.entries(nextFeeds).forEach(([key, feed]) => {
+          if (!hasConcurrentIngest) {
+            committedFeeds[key] = feed;
+            return;
+          }
           const previousFeed = currentFeeds[key];
           committedFeeds[key] = {
             ...feed,
@@ -313,7 +334,7 @@ export function TorrentProvider({ children }) {
         setFeedsByKey(committedFeeds);
         setData(Object.values(committedFeeds).flatMap((feed) => feed.items || []));
         setLastFetch(nextLastFetch);
-        savePersistedFeeds(committedFeeds);
+        savePersistedFeeds(committedFeeds, lastSavedJsonRef);
 
         if (errors.length > 0) {
           setError(errors[0]);
@@ -443,12 +464,13 @@ export function TorrentProvider({ children }) {
     };
 
     const nextLastFetch = Math.max(Number(lastFetchRef.current || 0), now);
+    ingestVersionRef.current += 1;
     feedsRef.current = nextFeeds;
     lastFetchRef.current = nextLastFetch;
     setFeedsByKey(nextFeeds);
     setData(Object.values(nextFeeds).flatMap((f) => f.items || []));
     setLastFetch(nextLastFetch);
-    savePersistedFeeds(nextFeeds);
+    savePersistedFeeds(nextFeeds, lastSavedJsonRef);
   }, []);
 
   const ensureFresh = useCallback(() => {
@@ -494,7 +516,36 @@ export function TorrentProvider({ children }) {
       return;
     }
 
-    runFeedCycle(false);
+    const now = Date.now();
+    let oldestFreshTs = Infinity;
+    const requiredFeedKeys = new Set(requiredFeeds.map((feed) => feed.key));
+    const hasExtraCachedFeeds = Object.keys(feedsRef.current || {}).some(
+      (key) => !requiredFeedKeys.has(key),
+    );
+    const allRequiredFeedsFresh = requiredFeeds.every((feed) => {
+      const cached = feedsRef.current?.[feed.key];
+      const ts = Number(cached?.lastFetch);
+      if (!cached || !Array.isArray(cached.items) || !Number.isFinite(ts) || ts <= 0) {
+        return false;
+      }
+      if (now - ts >= CACHE_DURATION) return false;
+      if (ts < oldestFreshTs) oldestFreshTs = ts;
+      return true;
+    });
+
+    if (allRequiredFeedsFresh && !hasExtraCachedFeeds && Number.isFinite(oldestFreshTs)) {
+      const remainingDelay = Math.max(1000, CACHE_DURATION - (now - oldestFreshTs));
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => {
+        if (typeof document !== 'undefined' && document.hidden) {
+          staleWhileHiddenRef.current = true;
+          return;
+        }
+        void runFeedCycle(false);
+      }, remainingDelay);
+    } else {
+      runFeedCycle(false);
+    }
 
     const handleVisibilityOrFocus = () => {
       if (typeof document !== 'undefined' && document.hidden) return;

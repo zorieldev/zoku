@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
 import { ORPHAN_ANIME_ID } from "../../constants";
 import { useStore } from "../../hooks/useStore";
+import { useRecentActivity } from "../../context/StoreContext";
 import { usePlayback } from "../../hooks/usePlayback";
 import { useLibrary } from "../../context/LibraryContext";
 import { formatActivityTimestamp } from "../../utils/dateFormat";
@@ -36,13 +37,15 @@ function formatGroupedEpisodes(entries) {
 function Poster({ src, isFolder = false }) {
   const [failed, setFailed] = useState(false);
   const FallbackIcon = isFolder ? FolderIcon : FileTextIcon;
-  return <div className={`${dashboardStyles.scheduleThumb} ${styles.poster}`}>{src && !failed ? <img src={src} alt="" draggable={false} onError={() => setFailed(true)} /> : <FallbackIcon size={18} />}</div>;
+  return <div className={`${dashboardStyles.scheduleThumb} ${styles.poster}`}>{src && !failed ? <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} /> : <FallbackIcon size={18} />}</div>;
 }
 
 export default function RecentActivity() {
   const { t } = useTranslation();
   const titleLanguage = useTitleLanguage();
-  const { data = {}, recentActivity, retryActivity, recoverActivity } = useStore();
+  const store = useStore();
+  const { data = {}, retryActivity, recoverActivity } = store;
+  const recentActivity = useRecentActivity() ?? store.recentActivity;
   const { playEpisode } = usePlayback();
   const { libraryAvailability, syncing } = useLibrary();
   const [, setClockTick] = useState(0);

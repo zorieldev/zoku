@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { markTiming } from '../utils/devTiming';
+import { stripLocalFilesForPersistence } from '../utils/localFilesPersistence';
 let document = null;
 let initializing = null;
 let queue = Promise.resolve();
@@ -10,6 +11,27 @@ function enqueue(operation) {
   const pending = queue.then(operation);
   queue = pending.catch(() => {});
   return pending;
+}
+function buildPersistPayload(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (!value.localFiles || typeof value.localFiles !== 'object') return value;
+  const strippedLocalFiles = stripLocalFilesForPersistence(value.localFiles);
+  if (strippedLocalFiles === value.localFiles) return value;
+  return {
+    ...value,
+    localFiles: strippedLocalFiles,
+  };
+}
+function stripValuesForStorage(values) {
+  if (!values || typeof values !== 'object' || !Object.hasOwn(values, 'localFiles')) {
+    return values;
+  }
+  const strippedLocalFiles = stripLocalFilesForPersistence(values.localFiles);
+  if (strippedLocalFiles === values.localFiles) return values;
+  return {
+    ...values,
+    localFiles: strippedLocalFiles,
+  };
 }
 export async function initStore(timing) {
   markTiming(timing, 'initStart');
@@ -29,10 +51,10 @@ export async function initStore(timing) {
 async function persist(timing, value = document, targetGeneration = generation) {
   clearTimeout(autoSaveTimer);
   autoSaveTimer = null;
-  const snapshot = structuredClone(value);
+  const payload = buildPersistPayload(value);
   markTiming(timing, 'nativeSaveStart');
   await invoke('persist_app_store', {
-    document: snapshot
+    document: payload
   });
   persistedGeneration = targetGeneration;
   markTiming(timing, 'nativeSaveEnd');
@@ -47,15 +69,21 @@ function scheduleSave() {
     });
   }, 100);
 }
-export async function getStore(key, timing) {
+export async function getStore(key, optionsOrTiming) {
+  const isOptions =
+    optionsOrTiming &&
+    typeof optionsOrTiming === 'object' &&
+    ('clone' in optionsOrTiming || 'timing' in optionsOrTiming);
+  const timing = isOptions ? optionsOrTiming.timing : optionsOrTiming;
+  const clone = isOptions && optionsOrTiming.clone !== undefined ? Boolean(optionsOrTiming.clone) : true;
   await initStore(timing);
-  return structuredClone(document[key]);
+  return clone ? structuredClone(document[key]) : document[key];
 }
 export async function setStoreValues(values, {
   awaitSave = false,
   timing
 } = {}) {
-  const snapshot = structuredClone(values);
+  const snapshot = structuredClone(stripValuesForStorage(values));
   await initStore(timing);
   return enqueue(async () => {
     markTiming(timing, 'nativeSetStart');
@@ -83,7 +111,7 @@ export function setStore(key, value, options) {
 }
 export async function saveStore(timing) {
   await initStore(timing);
-  return enqueue(() => persist(timing));
+  return enqueue(() => (persistedGeneration === generation ? undefined : persist(timing)));
 }
 export async function clearStore() {
   await initStore();

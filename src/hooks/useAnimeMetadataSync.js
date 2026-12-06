@@ -154,8 +154,35 @@ function buildFreshAnimeMap(freshAnimeList) {
   return map;
 }
 
-function valuesEqual(left, right) {
-  return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
+function deepValuesEqual(left, right) {
+  const a = left ?? null;
+  const b = right ?? null;
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepValuesEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  let definedA = 0;
+  for (let i = 0; i < keysA.length; i += 1) {
+    const key = keysA[i];
+    if (a[key] === undefined) continue;
+    definedA += 1;
+    if (!Object.prototype.hasOwnProperty.call(b, key) || b[key] === undefined) return false;
+    if (!deepValuesEqual(a[key], b[key])) return false;
+  }
+  let definedB = 0;
+  for (let i = 0; i < keysB.length; i += 1) {
+    if (b[keysB[i]] !== undefined) definedB += 1;
+  }
+  return definedA === definedB;
 }
 
 export function mergeFreshAnimeMetadata(
@@ -209,7 +236,7 @@ export function mergeFreshAnimeMetadata(
         continue;
       }
 
-      if (!valuesEqual(freshValue, storedValue)) {
+      if (!deepValuesEqual(freshValue, storedValue)) {
         patch[field] = freshValue;
         if (field === 'bannerImage' || field === 'coverImage') {
           replaceCachedImageUrl(storedValue, freshValue, { persistent: true });
@@ -291,26 +318,7 @@ export function useAnimeMetadataSync() {
       if (!freshAnimeList?.length) return;
 
       const nowIso = new Date().toISOString();
-      const completedEvents = [];
-      const onAutoComplete = (event) => {
-        completedEvents.push(
-          createAutoCompletedEvent({
-            animeId: event.animeId,
-            title: event.title,
-            totalEpisodes: event.totalEpisodes,
-            coverImage: event.coverImage,
-            nowIso,
-          }),
-        );
-      };
-
-      const projectedMyAnimes = mergeFreshAnimeMetadata(
-        myAnimesRef.current,
-        candidates,
-        freshAnimeList,
-        nowIso,
-        onAutoComplete,
-      );
+      const preMergeMyAnimes = myAnimesRef.current;
 
       // Detectar novedades de inteligencia de biblioteca (episodios confirmados, relaciones, estreno, atrasos)
       const freshById = buildFreshAnimeMap(freshAnimeList);
@@ -321,13 +329,13 @@ export function useAnimeMetadataSync() {
       const detectedEvents = [];
 
       for (const { id, entryKey } of candidates) {
-        const stored = myAnimesRef.current?.[entryKey];
+        const stored = preMergeMyAnimes?.[entryKey];
         const fresh = freshById.get(id);
         if (stored && fresh) {
           const events = detectAnimeMetadataEvents(stored, fresh, {
             existingEventIds,
             nowIso,
-            allMyAnimes: myAnimesRef.current,
+            allMyAnimes: preMergeMyAnimes,
           });
           for (const ev of events) {
             existingEventIds.add(ev.id);
@@ -336,18 +344,39 @@ export function useAnimeMetadataSync() {
         }
       }
 
-      if (projectedMyAnimes !== myAnimesRef.current) {
-        await setMyAnimes((prev) =>
-          mergeFreshAnimeMetadata(prev, candidates, freshAnimeList, nowIso),
+      let completedEvents = [];
+      await setMyAnimes((prev) => {
+        completedEvents = [];
+        const onAutoComplete = (event) => {
+          completedEvents.push(
+            createAutoCompletedEvent({
+              animeId: event.animeId,
+              title: event.title,
+              totalEpisodes: event.totalEpisodes,
+              coverImage: event.coverImage,
+              nowIso,
+            }),
+          );
+        };
+        const merged = mergeFreshAnimeMetadata(
+          prev,
+          candidates,
+          freshAnimeList,
+          nowIso,
+          onAutoComplete,
         );
-      }
+        if (merged === prev) {
+          completedEvents = [];
+        }
+        return merged;
+      });
 
       const allNewEvents = [...completedEvents, ...detectedEvents];
 
       if (setInboxItems) {
         if (allNewEvents.length > 0) {
           await setInboxItems((prev) => mergeDetectedInboxEvents(prev, allNewEvents));
-        } else {
+        } else if (cleanupExpiredEvents(existingInbox).length !== existingInbox.length) {
           await setInboxItems((prev) => cleanupExpiredEvents(Array.isArray(prev) ? prev : []));
         }
       }

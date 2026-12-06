@@ -289,13 +289,31 @@ export function buildDashboardPlaybackDeck({
   };
 }
 
+function parseAddedTimestamp(value) {
+  const ts = value ? new Date(value).getTime() : 0;
+  return Number.isFinite(ts) && ts > 0 ? ts : Number.MAX_SAFE_INTEGER;
+}
+
+function getResumeTimestamp(item) {
+  return item.lastWatchedAt > 0 ? item.lastWatchedAt : parseAddedTimestamp(item.addedAt);
+}
+
 /**
- * Construye los elementos de las estanterías de Biblioteca Propia (Tab 1: Recién Añadidos, Tab 2: Pendientes)
- * enriquecidos con su estado de vinculación y conteo de archivos en disco.
+ * Construye las estanterías de Mi Colección y el fallback del Hero:
+ * - `recentlyAdded`: añadidas recientemente con archivos locales (fallback del Hero)
+ * - `nearFinish`: series empezadas cerca de completarse (>= 70% o <= 3 eps restantes)
+ * - `resumeOldest`: series empezadas ordenadas por última reproducción más antigua (sin repetir Hero ni nearFinish)
+ * - `planToWatch`: series sin empezar ordenadas por antigüedad (addedAt ascendente, sin repetir anteriores)
  */
-export function getLibraryShelfItems(myAnimes, localFiles = {}, localFilesIndex = null, limit = 12) {
+export function getLibraryShelfItems(
+  myAnimes,
+  localFiles = {},
+  localFilesIndex = null,
+  limit = 20,
+  options = {},
+) {
   if (!myAnimes) {
-    return { recentlyAdded: [], planToWatch: [] };
+    return { recentlyAdded: [], nearFinish: [], resumeOldest: [], planToWatch: [] };
   }
 
   const enriched = Object.values(myAnimes)
@@ -306,14 +324,22 @@ export function getLibraryShelfItems(myAnimes, localFiles = {}, localFilesIndex 
       const computedStatus = calculateUserStatus(anime);
       const hasLocalFiles = episodeState.totalLocalFiles > 0;
       const isFolderMissing = Boolean(anime.folderName && !folderMatch);
+      const remainingEpisodes =
+        episodeState.knownTotalEpisodes > 0
+          ? Math.max(0, episodeState.progressTotalEpisodes - episodeState.validWatchedCount)
+          : 0;
 
       return {
         ...anime,
+        animeId: getAnimeIdentity(anime),
         computedStatus,
         totalLocalFiles: episodeState.totalLocalFiles,
         unwatchedLocalCount: episodeState.unwatchedLocalCount,
         hasLocalFiles,
         isFolderMissing,
+        knownTotalEpisodes: episodeState.knownTotalEpisodes,
+        remainingEpisodes,
+        lastWatchedAt: episodeState.lastWatchedAt,
         nextEpisode: episodeState.nextEpisode,
         nextEpisodeFile: episodeState.nextEpisodeFile,
         progressTotalEpisodes: episodeState.progressTotalEpisodes,
@@ -328,23 +354,71 @@ export function getLibraryShelfItems(myAnimes, localFiles = {}, localFilesIndex 
     .sort((a, b) => new Date(b.addedAt || 0).getTime() - new Date(a.addedAt || 0).getTime())
     .slice(0, limit);
 
-  const planToWatch = enriched
+  const nearFinish = enriched
     .filter(
       (anime) =>
-        anime.computedStatus === "PLAN_TO_WATCH" ||
-        anime.userStatus === "PLAN_TO_WATCH" ||
-        anime.progressWatchedCount === 0,
+        anime.progressWatchedCount > 0 &&
+        anime.knownTotalEpisodes > 0 &&
+        anime.remainingEpisodes > 0 &&
+        (anime.progress >= 70 || anime.remainingEpisodes <= 3),
     )
     .sort((a, b) => {
+      if (a.remainingEpisodes !== b.remainingEpisodes) {
+        return a.remainingEpisodes - b.remainingEpisodes;
+      }
+      if (b.progress !== a.progress) {
+        return b.progress - a.progress;
+      }
       if (a.hasLocalFiles !== b.hasLocalFiles) {
         return a.hasLocalFiles ? -1 : 1;
       }
-      return new Date(b.addedAt || 0).getTime() - new Date(a.addedAt || 0).getTime();
+      return b.lastWatchedAt - a.lastWatchedAt;
+    })
+    .slice(0, limit);
+
+  const nearFinishIds = new Set(nearFinish.map((item) => item.animeId).filter(Boolean));
+  const excludedHeroId = options?.heroId ? String(options.heroId) : null;
+
+  const resumeOldest = enriched
+    .filter(
+      (anime) =>
+        anime.progressWatchedCount > 0 &&
+        !nearFinishIds.has(anime.animeId) &&
+        (!excludedHeroId || anime.animeId !== excludedHeroId),
+    )
+    .sort((a, b) => {
+      const diff = getResumeTimestamp(a) - getResumeTimestamp(b);
+      if (diff !== 0) return diff;
+      if (a.hasLocalFiles !== b.hasLocalFiles) {
+        return a.hasLocalFiles ? -1 : 1;
+      }
+      return 0;
+    })
+    .slice(0, limit);
+
+  const resumeIds = new Set(resumeOldest.map((item) => item.animeId).filter(Boolean));
+
+  const planToWatch = enriched
+    .filter(
+      (anime) =>
+        anime.progressWatchedCount === 0 &&
+        !nearFinishIds.has(anime.animeId) &&
+        !resumeIds.has(anime.animeId),
+    )
+    .sort((a, b) => {
+      const diff = parseAddedTimestamp(a.addedAt) - parseAddedTimestamp(b.addedAt);
+      if (diff !== 0) return diff;
+      if (a.hasLocalFiles !== b.hasLocalFiles) {
+        return a.hasLocalFiles ? -1 : 1;
+      }
+      return 0;
     })
     .slice(0, limit);
 
   return {
     recentlyAdded,
+    nearFinish,
+    resumeOldest,
     planToWatch,
   };
 }

@@ -16,12 +16,26 @@ export function EyeMedallion({ className }) {
     let raf = 0;
     let latestX = 0;
     let latestY = 0;
+    let centerX = 0;
+    let centerY = 0;
+    let hasRect = false;
+
+    const measureCenter = () => {
+      const rect = el.getBoundingClientRect();
+      centerX = rect.left + rect.width / 2;
+      centerY = rect.top + rect.height / 2;
+      hasRect = rect.width > 0 || rect.height > 0;
+    };
+
+    measureCenter();
 
     const updateGaze = () => {
       raf = 0;
-      const rect = el.getBoundingClientRect();
-      const x = latestX - (rect.left + rect.width / 2);
-      const y = latestY - (rect.top + rect.height / 2);
+      if (!hasRect) {
+        measureCenter();
+      }
+      const x = latestX - centerX;
+      const y = latestY - centerY;
       const n = Math.hypot(x, y) + 160;
       const dx = (x / n) * 5;
       const dy = (y / n) * 4;
@@ -46,6 +60,13 @@ export function EyeMedallion({ className }) {
       el.style.setProperty("--dy", "0px");
     };
 
+    let ro = null;
+    if (typeof ResizeObserver === "function") {
+      ro = new ResizeObserver(measureCenter);
+      ro.observe(el);
+    }
+
+    window.addEventListener("resize", measureCenter);
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
     document.addEventListener("mouseleave", resetGaze);
     window.addEventListener("blur", resetGaze);
@@ -54,6 +75,8 @@ export function EyeMedallion({ className }) {
       if (raf) {
         window.cancelAnimationFrame(raf);
       }
+      ro?.disconnect();
+      window.removeEventListener("resize", measureCenter);
       window.removeEventListener("pointermove", handlePointerMove);
       document.removeEventListener("mouseleave", resetGaze);
       window.removeEventListener("blur", resetGaze);

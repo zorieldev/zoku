@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { useNavigate, useInRouterContext } from 'react-router-dom';
 import i18n from '../i18n';
@@ -38,6 +39,79 @@ import {
 } from '../services/playerTrackingService';
 
 const PlaybackContext = createContext(null);
+const PlaybackTelemetryContext = createContext(null);
+
+const NOOP_TELEMETRY_SUBSCRIBE = () => () => {};
+const NOOP_TELEMETRY_SNAPSHOT = () => null;
+
+function haveTelemetrySnapshotsChanged(previous, next) {
+  if (previous === next) return false;
+  if (!previous || !next) return true;
+  return (
+    previous.animeId !== next.animeId ||
+    previous.isLocal !== next.isLocal ||
+    previous.epNumber !== next.epNumber ||
+    previous.filePath !== next.filePath ||
+    previous.status !== next.status ||
+    previous.targetWatchDurationMs !== next.targetWatchDurationMs ||
+    previous.thresholdPercent !== next.thresholdPercent ||
+    previous.estimatedWatch?.elapsedMs !== next.estimatedWatch?.elapsedMs ||
+    previous.estimatedWatch?.targetMs !== next.estimatedWatch?.targetMs ||
+    previous.estimatedWatch?.receivedAtMonotonic !== next.estimatedWatch?.receivedAtMonotonic ||
+    previous.estimatedWatch?.sampleAgeMs !== next.estimatedWatch?.sampleAgeMs ||
+    previous.estimatedWatch?.canAdvance !== next.estimatedWatch?.canAdvance ||
+    previous.liveTelemetry !== next.liveTelemetry
+  );
+}
+
+function toTelemetrySnapshot(state) {
+  if (!state) return null;
+  return {
+    animeId: state.animeId,
+    isLocal: state.isLocal,
+    epNumber: state.epNumber,
+    filePath: state.filePath,
+    status: state.status,
+    targetWatchDurationMs: state.targetWatchDurationMs,
+    thresholdPercent: state.thresholdPercent,
+    estimatedWatch: state.estimatedWatch,
+    liveTelemetry: state.liveTelemetry,
+  };
+}
+
+function createPlaybackTelemetryStore() {
+  let snapshot = null;
+  const listeners = new Set();
+
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    publish: (next) => {
+      if (!haveTelemetrySnapshotsChanged(snapshot, next)) return;
+      snapshot = next;
+      for (const listener of [...listeners]) {
+        try {
+          listener();
+        } catch {
+          // Un listener defectuoso no interrumpe al resto.
+        }
+      }
+    },
+  };
+}
+
+export function usePlaybackTelemetry() {
+  const store = useContext(PlaybackTelemetryContext);
+  const snapshot = useSyncExternalStore(
+    store ? store.subscribe : NOOP_TELEMETRY_SUBSCRIBE,
+    store ? store.getSnapshot : NOOP_TELEMETRY_SNAPSHOT,
+    store ? store.getSnapshot : NOOP_TELEMETRY_SNAPSHOT,
+  );
+  return store ? snapshot : null;
+}
 
 export function calculateTargetWatchDurationMs(anime, thresholdPercent = 80) {
   const durationMinutes = resolveEpisodeDuration(anime);
@@ -324,18 +398,7 @@ function havePlayingStatesChanged(previous, next) {
     previous.filePath !== next.filePath ||
     previous.status !== next.status ||
     previous.targetWatchDurationMs !== next.targetWatchDurationMs ||
-    previous.thresholdPercent !== next.thresholdPercent ||
-    previous.estimatedWatch?.elapsedMs !== next.estimatedWatch?.elapsedMs ||
-    previous.estimatedWatch?.targetMs !== next.estimatedWatch?.targetMs ||
-    previous.estimatedWatch?.receivedAtMonotonic !== next.estimatedWatch?.receivedAtMonotonic ||
-    previous.estimatedWatch?.sampleAgeMs !== next.estimatedWatch?.sampleAgeMs ||
-    previous.estimatedWatch?.canAdvance !== next.estimatedWatch?.canAdvance ||
-    previous.liveTelemetry?.positionMs !== next.liveTelemetry?.positionMs ||
-    previous.liveTelemetry?.state !== next.liveTelemetry?.state ||
-    previous.liveTelemetry?.durationMs !== next.liveTelemetry?.durationMs ||
-    previous.liveTelemetry?.updatedAt !== next.liveTelemetry?.updatedAt ||
-    previous.liveTelemetry?.isLive !== next.liveTelemetry?.isLive ||
-    previous.liveTelemetry !== next.liveTelemetry
+    previous.thresholdPercent !== next.thresholdPercent
   ) {
     return true;
   }
@@ -388,6 +451,10 @@ export function PlaybackProvider({ children }) {
   const [playingEp, setPlayingEp] = useState(null);
   const [finishedPlayback, setFinishedPlayback] = useState(null);
   const [playerLaunchError, setPlayerLaunchError] = useState(null);
+  const telemetryStoreRef = useRef(null);
+  if (telemetryStoreRef.current === null) {
+    telemetryStoreRef.current = createPlaybackTelemetryStore();
+  }
 
   const navigateRef = useRef(null);
   const handleNavigateReady = useCallback((nav) => {
@@ -422,17 +489,28 @@ export function PlaybackProvider({ children }) {
     sessionRef.current = null;
     if (current?.controller) void current.controller.stop().catch(() => {});
     else if (current?.trackingId) void stopPlayerTracking(current.trackingId).catch(() => {});
+    telemetryStoreRef.current?.publish(null);
     setPlayingEp(null);
   }, []);
 
   const syncPlayingState = useCallback((session, statusOverride = null) => {
     const nextState = getPlayingEpState(session, statusOverride, dataRef.current);
     if (session?.finalizing) {
-      setFinishedPlayback({ ...nextState, status: 'finished', liveTelemetry: nextState.liveTelemetry
-        ? { ...nextState.liveTelemetry, state: 'Ended', playbackRate: null } : null });
-    } else setPlayingEp((previousState) =>
-      havePlayingStatesChanged(previousState, nextState) ? nextState : previousState,
-    );
+      const finishedState = {
+        ...nextState,
+        status: 'finished',
+        liveTelemetry: nextState.liveTelemetry
+          ? { ...nextState.liveTelemetry, state: 'Ended', playbackRate: null }
+          : null,
+      };
+      telemetryStoreRef.current?.publish(toTelemetrySnapshot(finishedState));
+      setFinishedPlayback(finishedState);
+    } else {
+      telemetryStoreRef.current?.publish(toTelemetrySnapshot(nextState));
+      setPlayingEp((previousState) =>
+        havePlayingStatesChanged(previousState, nextState) ? nextState : previousState,
+      );
+    }
   }, []);
 
   const updateAnimeEpisodeProgress = useCallback(
@@ -1193,22 +1271,24 @@ export function PlaybackProvider({ children }) {
   );
 
   return (
-    <PlaybackContext.Provider value={value}>
-      <SafeRouterBridge onNavigateReady={handleNavigateReady} />
-      {children}
-      {playerLaunchError && (
-        <ConfirmModal
-          title={i18n.t('pages.playback.bar.playerUnavailableTitle')}
-          message={playerLaunchError}
-          onConfirm={() => {
-            setPlayerLaunchError(null);
-            handleOpenConfiguration();
-          }}
-          onCancel={() => setPlayerLaunchError(null)}
-          confirmLabel={i18n.t('pages.playback.bar.goToConfigBtn')}
-        />
-      )}
-    </PlaybackContext.Provider>
+    <PlaybackTelemetryContext.Provider value={telemetryStoreRef.current}>
+      <PlaybackContext.Provider value={value}>
+        <SafeRouterBridge onNavigateReady={handleNavigateReady} />
+        {children}
+        {playerLaunchError && (
+          <ConfirmModal
+            title={i18n.t('pages.playback.bar.playerUnavailableTitle')}
+            message={playerLaunchError}
+            onConfirm={() => {
+              setPlayerLaunchError(null);
+              handleOpenConfiguration();
+            }}
+            onCancel={() => setPlayerLaunchError(null)}
+            confirmLabel={i18n.t('pages.playback.bar.goToConfigBtn')}
+          />
+        )}
+      </PlaybackContext.Provider>
+    </PlaybackTelemetryContext.Provider>
   );
 }
 

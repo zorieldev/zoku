@@ -754,52 +754,58 @@ fn get_locking_process_names(path: &Path) -> Vec<String> {
 }
 
 #[tauri::command]
-pub fn check_player_status(
+pub async fn check_player_status(
     candidate_paths: Vec<String>,
     preferred_process_names: Vec<String>,
     state: State<'_, LibraryState>,
 ) -> Result<PlayerStatus, String> {
     let root = current_root(&state)?;
-    let preferred_names = preferred_process_names
-        .into_iter()
-        .map(|name| normalize_process_name(&name))
-        .filter(|name| !name.is_empty())
-        .collect::<Vec<_>>();
 
-    let is_running = is_process_running(preferred_names.clone());
-    if !is_running {
-        return Ok(PlayerStatus {
-            is_running: false,
-            active_file: None,
-        });
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let preferred_names = preferred_process_names
+            .into_iter()
+            .map(|name| normalize_process_name(&name))
+            .filter(|name| !name.is_empty())
+            .collect::<Vec<_>>();
 
-    for candidate_path in candidate_paths {
-        let canonical_path = match ensure_within_root(&root, Path::new(&candidate_path)) {
-            Ok(path) => path,
-            Err(_) => continue,
-        };
-
-        if !canonical_path.is_file() || !is_video_file(&canonical_path) {
-            continue;
-        }
-
-        let locking_names = get_locking_process_names(&canonical_path);
-        if let Some(process_name) = pick_preferred_process_name(&locking_names, &preferred_names) {
+        let is_running = is_process_running(preferred_names.clone());
+        if !is_running {
             return Ok(PlayerStatus {
-                is_running: true,
-                active_file: Some(LockedMediaFileResult {
-                    path: canonical_path.to_string_lossy().to_string(),
-                    process_name,
-                }),
+                is_running: false,
+                active_file: None,
             });
         }
-    }
 
-    Ok(PlayerStatus {
-        is_running: true,
-        active_file: None,
+        for candidate_path in candidate_paths {
+            let canonical_path = match ensure_within_root(&root, Path::new(&candidate_path)) {
+                Ok(path) => path,
+                Err(_) => continue,
+            };
+
+            if !canonical_path.is_file() || !is_video_file(&canonical_path) {
+                continue;
+            }
+
+            let locking_names = get_locking_process_names(&canonical_path);
+            if let Some(process_name) = pick_preferred_process_name(&locking_names, &preferred_names)
+            {
+                return Ok(PlayerStatus {
+                    is_running: true,
+                    active_file: Some(LockedMediaFileResult {
+                        path: canonical_path.to_string_lossy().to_string(),
+                        process_name,
+                    }),
+                });
+            }
+        }
+
+        Ok(PlayerStatus {
+            is_running: true,
+            active_file: None,
+        })
     })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[cfg(windows)]
@@ -1032,75 +1038,94 @@ pub async fn detect_installed_players() -> Result<Vec<PlayerExecutableInfo>, Str
 
 #[cfg(windows)]
 #[tauri::command]
-pub fn detect_default_video_player() -> Result<Option<PlayerExecutableInfo>, String> {
-    Ok(detect_default_player_from_associations())
+pub async fn detect_default_video_player() -> Result<Option<PlayerExecutableInfo>, String> {
+    tauri::async_runtime::spawn_blocking(detect_default_player_from_associations)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(not(windows))]
 #[tauri::command]
-pub fn detect_default_video_player() -> Result<Option<PlayerExecutableInfo>, String> {
+pub async fn detect_default_video_player() -> Result<Option<PlayerExecutableInfo>, String> {
     Ok(None)
 }
 
 #[cfg(windows)]
 #[tauri::command]
-pub fn detect_known_player(player_key: String) -> Result<Option<PlayerExecutableInfo>, String> {
-    Ok(find_known_player_installation(&player_key))
+pub async fn detect_known_player(player_key: String) -> Result<Option<PlayerExecutableInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || find_known_player_installation(&player_key))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(not(windows))]
 #[tauri::command]
-pub fn detect_known_player(_player_key: String) -> Result<Option<PlayerExecutableInfo>, String> {
+pub async fn detect_known_player(_player_key: String) -> Result<Option<PlayerExecutableInfo>, String> {
     Ok(None)
 }
 
 #[tauri::command]
-pub fn launch_configured_player(
+pub async fn launch_configured_player(
+    app: tauri::AppHandle,
     executable_path: String,
     media_path: String,
-    state: State<'_, LibraryState>,
-    tracking: State<'_, crate::player_tracking::PlayerTrackingState>,
 ) -> Result<crate::player_tracking::PlayerLaunchResult, String> {
-    let root = current_root(&state)?;
-    let media_target = ensure_within_root(&root, Path::new(&media_path))?;
-    if !media_target.is_file() || !is_video_file(&media_target) {
-        return Err("Solo se pueden reproducir archivos de video dentro de la biblioteca.".into());
-    }
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
 
-    let executable_target = fs::canonicalize(Path::new(&executable_path))
-        .map_err(|_| "No se pudo resolver el ejecutable configurado.".to_string())?;
-
-    if !executable_target.is_file() {
-        return Err("La ruta configurada del reproductor no apunta a un archivo valido.".into());
-    }
-
-    if executable_target
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| value.eq_ignore_ascii_case("exe"))
-        != Some(true)
-    {
-        return Err("El reproductor configurado debe ser un ejecutable .exe.".into());
-    }
-
-    let mut command = Command::new(&executable_target);
-    let (tracking_id, pipe) = crate::player_tracking::launch_identity(&executable_target);
-
-    #[cfg(windows)]
-    {
-        if let Some(pipe) = pipe.as_ref() {
-            command.arg(format!("--input-ipc-server={pipe}"));
+        let state = app.state::<LibraryState>();
+        let tracking = app.state::<crate::player_tracking::PlayerTrackingState>();
+        let root = current_root(&state)?;
+        let media_target = ensure_within_root(&root, Path::new(&media_path))?;
+        if !media_target.is_file() || !is_video_file(&media_target) {
+            return Err("Solo se pueden reproducir archivos de video dentro de la biblioteca.".into());
         }
-    }
 
-    let child = command
-        .arg(&media_target)
-        .spawn()
-        .map_err(|error| format!("No se pudo iniciar el reproductor configurado: {error}"))?;
+        let executable_target = fs::canonicalize(Path::new(&executable_path))
+            .map_err(|_| "No se pudo resolver el ejecutable configurado.".to_string())?;
 
-    Ok(crate::player_tracking::register_launch(
-        &tracking, tracking_id, executable_target, media_target, root, &child, pipe,
-    ))
+        if !executable_target.is_file() {
+            return Err(
+                "La ruta configurada del reproductor no apunta a un archivo valido.".into(),
+            );
+        }
+
+        if executable_target
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(|value| value.eq_ignore_ascii_case("exe"))
+            != Some(true)
+        {
+            return Err("El reproductor configurado debe ser un ejecutable .exe.".into());
+        }
+
+        let mut command = Command::new(&executable_target);
+        let (tracking_id, pipe) = crate::player_tracking::launch_identity(&executable_target);
+
+        #[cfg(windows)]
+        {
+            if let Some(pipe) = pipe.as_ref() {
+                command.arg(format!("--input-ipc-server={pipe}"));
+            }
+        }
+
+        let child = command
+            .arg(&media_target)
+            .spawn()
+            .map_err(|error| format!("No se pudo iniciar el reproductor configurado: {error}"))?;
+
+        Ok(crate::player_tracking::register_launch(
+            &tracking,
+            tracking_id,
+            executable_target,
+            media_target,
+            root,
+            &child,
+            pipe,
+        ))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[cfg(windows)]

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { LinkIcon, UnlinkIcon, TrashIcon, CloseIcon, MoreHorizontalIcon } from '../icons';
 import Tooltip from '../ui/Tooltip';
@@ -281,4 +281,4 @@ function LibraryAnimeCard({
   );
 }
 
-export default LibraryAnimeCard;
+export default memo(LibraryAnimeCard);

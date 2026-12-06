@@ -164,6 +164,9 @@
 }
 
 .notesBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
   max-height: 200px;
   overflow-y: auto;
@@ -171,10 +174,116 @@
   font-size: var(--text-sm);
   color: var(--text-dim);
   line-height: var(--leading-normal);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   scrollbar-color: var(--sb-thumb-bg) var(--sb-track-bg);
   scrollbar-width: thin;
+}
+
+.mdHeading {
+  margin: var(--space-1) 0 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  line-height: var(--leading-snug);
+}
+
+.mdSubheading {
+  margin: var(--space-1) 0 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  color: var(--cyan);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  line-height: var(--leading-snug);
+}
+
+.mdHeading:first-child,
+.mdSubheading:first-child {
+  margin-top: 0;
+}
+
+.mdParagraph,
+.mdEmpty {
+  margin: 0;
+}
+
+.mdList,
+.mdOrderedList {
+  margin: 0;
+  padding-left: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.mdList li::marker,
+.mdOrderedList li::marker {
+  color: var(--cyan-dim);
+}
+
+.mdStrong {
+  color: var(--text-primary);
+  font-weight: var(--weight-bold);
+}
+
+.mdEm {
+  font-style: italic;
+  color: var(--text-primary);
+}
+
+.mdInlineCode {
+  font-family: var(--font-code);
+  font-size: var(--text-xs);
+  color: var(--cyan-bright);
+  background: var(--white-005);
+  border: var(--border-sm) solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  padding: 1px var(--space-1);
+}
+
+.mdCodeBlock {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-base);
+  border: var(--border-sm) solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+  font-family: var(--font-code);
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+  white-space: pre;
+}
+
+.mdQuote {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: var(--border-lg) solid var(--cyan-dim);
+  color: var(--text-muted);
+}
+
+.mdDivider {
+  border: none;
+  border-top: var(--border-sm) solid var(--border-subtle);
+  margin: var(--space-1) 0;
+}
+
+.mdLink {
+  color: var(--cyan);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  transition: color var(--transition-hover-out-fast);
+}
+
+.mdLink:hover {
+  color: var(--cyan-bright);
+}
+
+.mdLink:focus-visible {
+  outline: var(--focus-width) solid var(--focus-color);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
 }
 
 .errorBox {
@@ -308,7 +417,8 @@
   .dialog::backdrop,
   .skipBtn,
   .laterBtn,
-  .downloadBtn {
+  .downloadBtn,
+  .mdLink {
     animation: none !important;
     transition: none !important;
     transform: none !important;

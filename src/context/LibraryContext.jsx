@@ -51,7 +51,7 @@ function buildLocalFilesIndex(localFiles) {
 }
 
 export function LibraryProvider({ children }) {
-  const { data, loading, setLocalFiles, setMyAnimes, setInboxItems, libraryScopeReady, libraryScopeError, retryLibraryScope, recordActivitySnapshot } = useStore();
+  const { data, loading, setLocalFiles, setMyAnimes, setInboxItems, updateTransaction, libraryScopeReady, libraryScopeError, retryLibraryScope, recordActivitySnapshot } = useStore();
   const [syncing, setSyncing] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState(null);
   const [scanErrorState, setScanErrorState] = useState(null);
@@ -243,38 +243,63 @@ export function LibraryProvider({ children }) {
         if (!isCurrentExecution()) return { status: 'superseded' };
         let discarded = false;
         const isCurrent = (state) => isCurrentSnapshot(state, publishedMyAnimes);
-        operation = 'save-inventory';
-        await setLocalFiles((previous, state) => {
-          if (!isCurrent(state)) {
-            discarded = true;
-            return previous;
-          }
-          return localFiles;
-        });
-        if (discarded) {
-          scheduleFreshSync(runId);
-          return { status: 'superseded' };
-        }
-        if (!isCurrentExecution()) return { status: 'superseded' };
-
-        if (setInboxItems && localFiles) {
-          operation = 'save-notifications';
-          await setInboxItems((prevInbox, state) => {
+        if (typeof updateTransaction === 'function') {
+          operation = 'save-inventory';
+          await updateTransaction((state) => {
             if (!isCurrent(state)) {
               discarded = true;
-              return prevInbox;
+              return {};
             }
+            const prevInbox = state.inboxItems;
             const reconciled = reconcileUnlinkedLibraryEvents(prevInbox, localFiles, publishedMyAnimes, {
               nowIso,
               minFileThreshold: 3,
               dismissedFolders: state.settings?.dismissedUnlinkedFolders || {},
             });
-            return reconcileLibraryIncidents(reconciled, currentData.folderPath, state.myAnimes, localFiles, { available: true, nowIso });
-          }, { awaitSave: true });
-        }
-        if (discarded) {
-          scheduleFreshSync(runId);
-          return { status: 'superseded' };
+            const nextInbox = reconcileLibraryIncidents(reconciled, currentData.folderPath, state.myAnimes, localFiles, { available: true, nowIso });
+            return nextInbox === prevInbox
+              ? { localFiles }
+              : { localFiles, inboxItems: nextInbox };
+          });
+          if (discarded) {
+            scheduleFreshSync(runId);
+            return { status: 'superseded' };
+          }
+          if (!isCurrentExecution()) return { status: 'superseded' };
+        } else {
+          operation = 'save-inventory';
+          await setLocalFiles((previous, state) => {
+            if (!isCurrent(state)) {
+              discarded = true;
+              return previous;
+            }
+            return localFiles;
+          });
+          if (discarded) {
+            scheduleFreshSync(runId);
+            return { status: 'superseded' };
+          }
+          if (!isCurrentExecution()) return { status: 'superseded' };
+
+          if (setInboxItems && localFiles) {
+            operation = 'save-notifications';
+            await setInboxItems((prevInbox, state) => {
+              if (!isCurrent(state)) {
+                discarded = true;
+                return prevInbox;
+              }
+              const reconciled = reconcileUnlinkedLibraryEvents(prevInbox, localFiles, publishedMyAnimes, {
+                nowIso,
+                minFileThreshold: 3,
+                dismissedFolders: state.settings?.dismissedUnlinkedFolders || {},
+              });
+              return reconcileLibraryIncidents(reconciled, currentData.folderPath, state.myAnimes, localFiles, { available: true, nowIso });
+            }, { awaitSave: true });
+          }
+          if (discarded) {
+            scheduleFreshSync(runId);
+            return { status: 'superseded' };
+          }
         }
 
         if (!isCurrentExecution()) return { status: 'superseded' };
@@ -307,7 +332,7 @@ export function LibraryProvider({ children }) {
         }
       }
     },
-    [libraryScopeReady, setInboxItems, setLocalFiles, setMyAnimes, scheduleFreshSync, recordActivitySnapshot],
+    [libraryScopeReady, setInboxItems, setLocalFiles, setMyAnimes, updateTransaction, scheduleFreshSync, recordActivitySnapshot],
   );
 
   const syncLibraryDetailed = useCallback((myAnimesOverride = null, settingsOverride = null) => {

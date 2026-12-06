@@ -91,6 +91,11 @@
   transition-duration: var(--transition-hover-in);
 }
 
+.navBtn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
 .navBtn:active {
   transform: translateY(-50%) scale(0.96);
 }

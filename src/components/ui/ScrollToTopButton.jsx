@@ -15,21 +15,39 @@ const ScrollToTopButton = ({ scrollRef }) => {
     const element = scrollRef?.current;
     if (!element) return undefined;
 
+    let rafId = null;
+
     const updateScrollState = () => {
       const scrollTop = element.scrollTop || 0;
       const nextIsVisible = scrollTop > VISIBILITY_THRESHOLD;
       setIsVisible((current) => (current === nextIsVisible ? current : nextIsVisible));
     };
 
-    element.addEventListener("scroll", updateScrollState, { passive: true });
+    const scheduleUpdate = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        updateScrollState();
+        return;
+      }
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        updateScrollState();
+      });
+    };
+
+    element.addEventListener("scroll", scheduleUpdate, { passive: true });
     const observer =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updateScrollState);
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleUpdate);
     observer?.observe(element);
     updateScrollState();
 
     return () => {
-      element.removeEventListener("scroll", updateScrollState);
+      element.removeEventListener("scroll", scheduleUpdate);
       observer?.disconnect();
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
     };
   }, [scrollRef]);
 

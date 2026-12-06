@@ -13,7 +13,7 @@
   -webkit-user-select: none;
   transform: translateY(0);
   content-visibility: auto;
-  contain-intrinsic-size: auto 240px;
+  contain-intrinsic-size: auto 330px;
   animation: cardIn var(--dur-ghost) var(--ease-out) backwards;
   animation-delay: 0.24s;
   transition:
@@ -280,7 +280,6 @@
   align-items: center;
   justify-content: center;
   background: color-mix(in srgb, var(--bg-dark) 88%, transparent);
-  backdrop-filter: blur(4px);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   cursor: pointer;
@@ -342,7 +341,6 @@
   padding: 3px 6px;
   border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--bg-dark) 94%, transparent);
-  backdrop-filter: blur(4px);
   border: 1px solid var(--cyan-dim);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
   font-family: var(--font-mono);

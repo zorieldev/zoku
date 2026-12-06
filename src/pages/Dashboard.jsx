@@ -43,9 +43,12 @@ import {
   FolderIcon,
   CompassIcon,
   BookmarkIcon,
+  ClockIcon,
   FileTextIcon,
 } from "../components/icons";
 import styles from "./Dashboard.module.css";
+
+const MAX_READY_CAROUSEL_ITEMS = 20;
 
 function getCandidateFolders(anime, localFiles) {
   const rejectedFolderName = String(anime?.rejectedSuggestion?.folderName || "").toLowerCase();
@@ -64,6 +67,7 @@ function HeroBackdropImage({ src, className }) {
       src={src}
       alt=""
       aria-hidden="true"
+      decoding="async"
       draggable={false}
       onError={() => setFailed(true)}
     />
@@ -124,7 +128,7 @@ const LibraryShelfCard = memo(function LibraryShelfCard({ item, onNavigate }) {
       />
       <div className={styles.posterWrap}>
         {image ? (
-          <img src={image} alt="" className={styles.posterImage} loading="lazy" draggable={false} />
+          <img src={image} alt="" className={styles.posterImage} loading="lazy" decoding="async" draggable={false} />
         ) : (
           <div className={styles.posterFallback}>{t("common.noCover")}</div>
         )}
@@ -134,6 +138,11 @@ const LibraryShelfCard = memo(function LibraryShelfCard({ item, onNavigate }) {
             <span className={styles.posterBadgeDim} data-state="missing">
               {badgeText}
             </span>
+          </div>
+        )}
+        {item.progress > 0 && (
+          <div className={styles.posterProgressTrack}>
+            <ProgressFill className={styles.posterProgressFill} progress={item.progress} />
           </div>
         )}
       </div>
@@ -184,6 +193,7 @@ const ReadyToWatchCard = memo(function ReadyToWatchCard({
             alt=""
             className={styles.posterImage}
             loading="lazy"
+            decoding="async"
             draggable={false}
           />
         ) : (
@@ -276,6 +286,7 @@ const NewAiredCard = memo(function NewAiredCard({
             alt=""
             className={styles.posterImage}
             loading="lazy"
+            decoding="async"
             draggable={false}
           />
         ) : (
@@ -379,7 +390,7 @@ function Dashboard() {
   }, [ensureTorrentsFresh]);
   const { playingEp, playEpisode, toggleEpisodeWatched, showToast } = usePlayback();
 
-  const [activeShelfTab, setActiveShelfTab] = useState("recent");
+  const [activeShelfTab, setActiveShelfTab] = useState(null);
   const [launchingKey, setLaunchingKey] = useState(null);
 
   const [torrentModal, setTorrentModal] = useState(null);
@@ -442,10 +453,18 @@ function Dashboard() {
     );
   }, [missingAiredEpisodes, torrentData, principalFansub, getItemsForFansub]);
 
-  const { recentlyAdded, planToWatch } = useMemo(
-    () => getLibraryShelfItems(data.myAnimes, availableLocalFiles, localFilesIndex, 12),
-    [data.myAnimes, availableLocalFiles, localFilesIndex],
+  const heroId = playbackDeck.heroItem ? getAnimeIdentity(playbackDeck.heroItem) : null;
+  const { recentlyAdded, nearFinish, resumeOldest, planToWatch } = useMemo(
+    () =>
+      getLibraryShelfItems(data.myAnimes, availableLocalFiles, localFilesIndex, 20, {
+        heroId,
+      }),
+    [data.myAnimes, availableLocalFiles, localFilesIndex, heroId],
   );
+
+  const defaultShelfTab =
+    nearFinish.length > 0 ? "finishing" : resumeOldest.length > 0 ? "resume" : "planning";
+  const currentShelfTab = activeShelfTab ?? defaultShelfTab;
 
   const untrackedSeasonal = useMemo(() => {
     const myAnimesMap = data.myAnimes || {};
@@ -460,10 +479,16 @@ function Dashboard() {
   const shelfTabs = useMemo(
     () => [
       {
-        id: "recent",
-        label: t("pages.dashboard.tabRecent"),
-        icon: <FolderIcon size={15} />,
-        panelId: "dash-shelf-recent",
+        id: "finishing",
+        label: t("pages.dashboard.tabFinishing"),
+        icon: <CheckIcon size={15} />,
+        panelId: "dash-shelf-finishing",
+      },
+      {
+        id: "resume",
+        label: t("pages.dashboard.tabResume"),
+        icon: <ClockIcon size={15} />,
+        panelId: "dash-shelf-resume",
       },
       {
         id: "planning",
@@ -474,6 +499,31 @@ function Dashboard() {
     ],
     [t],
   );
+
+  const shelfPanels = {
+    finishing: {
+      panelId: "dash-shelf-finishing",
+      items: nearFinish,
+      emptyTitle: t("pages.dashboard.emptyFinishingTitle"),
+      emptyDesc: t("pages.dashboard.emptyFinishingDesc"),
+      carouselAria: t("pages.dashboard.finishingCarouselAria"),
+    },
+    resume: {
+      panelId: "dash-shelf-resume",
+      items: resumeOldest,
+      emptyTitle: t("pages.dashboard.emptyResumeTitle"),
+      emptyDesc: t("pages.dashboard.emptyResumeDesc"),
+      carouselAria: t("pages.dashboard.resumeCarouselAria"),
+    },
+    planning: {
+      panelId: "dash-shelf-planning",
+      items: planToWatch,
+      emptyTitle: t("pages.dashboard.emptyPlanningTitle"),
+      emptyDesc: t("pages.dashboard.emptyPlanningDesc"),
+      carouselAria: t("pages.dashboard.planningCarouselAria"),
+    },
+  };
+  const activeShelfPanel = shelfPanels[currentShelfTab] || shelfPanels.planning;
 
   const handleNavigateToAnime = useCallback(
     (animeId) => {
@@ -625,7 +675,9 @@ function Dashboard() {
   }, [folderSearch, linkModal]);
 
   const { heroItem, upNextQueue } = playbackDeck;
-  const fallbackLibraryHero = !heroItem && recentlyAdded.length > 0 ? recentlyAdded[0] : null;
+  const fallbackLibraryHero = !heroItem
+    ? recentlyAdded[0] || nearFinish[0] || resumeOldest[0] || planToWatch[0] || null
+    : null;
 
   if (loadError) {
     return (
@@ -956,6 +1008,7 @@ function Dashboard() {
                               alt=""
                               className={styles.scheduleThumb}
                               loading="lazy"
+                              decoding="async"
                               draggable={false}
                             />
                           ) : (
@@ -1025,7 +1078,7 @@ function Dashboard() {
                   id="dash-ready-to-watch"
                   ariaLabel={t("pages.dashboard.readyCarouselAria")}
                 >
-                  {upNextQueue.map((item) => (
+                  {upNextQueue.slice(0, MAX_READY_CAROUSEL_ITEMS).map((item) => (
                     <ReadyToWatchCard
                       key={getAnimeIdentity(item)}
                       item={item}
@@ -1085,79 +1138,40 @@ function Dashboard() {
 
                 <TacticalTabs
                   tabs={shelfTabs}
-                  activeTab={activeShelfTab}
+                  activeTab={currentShelfTab}
                   onChange={setActiveShelfTab}
                   ariaLabel={t("pages.dashboard.shelfTabsAria")}
                 />
               </header>
 
-              {activeShelfTab === "recent" && (
-                <div
-                  id="dash-shelf-recent"
-                  role="tabpanel"
-                  aria-labelledby="tactical-tab-recent"
-                >
-                  {recentlyAdded.length === 0 ? (
-                    <div className={styles.emptyDeckBox}>
-                      <div className={styles.emptyDeckCopy}>
-                        <h3 className={styles.emptyDeckTitle}>
-                          {t("pages.dashboard.emptyRecentTitle")}
-                        </h3>
-                        <p className={styles.emptyDeckDesc}>
-                          {t("pages.dashboard.emptyRecentDesc")}
-                        </p>
-                      </div>
+              <div
+                id={activeShelfPanel.panelId}
+                role="tabpanel"
+                aria-labelledby={`tactical-tab-${currentShelfTab}`}
+              >
+                {activeShelfPanel.items.length === 0 ? (
+                  <div className={styles.emptyDeckBox}>
+                    <div className={styles.emptyDeckCopy}>
+                      <h3 className={styles.emptyDeckTitle}>{activeShelfPanel.emptyTitle}</h3>
+                      <p className={styles.emptyDeckDesc}>{activeShelfPanel.emptyDesc}</p>
                     </div>
-                  ) : (
-                    <TacticalCarousel
-                      id="dash-shelf-recent"
-                      ariaLabel={t("pages.dashboard.recentCarouselAria")}
-                    >
-                      {recentlyAdded.map((item) => (
-                        <LibraryShelfCard
-                          key={getAnimeIdentity(item)}
-                          item={item}
-                          onNavigate={handleNavigateToAnime}
-                        />
-                      ))}
-                    </TacticalCarousel>
-                  )}
-                </div>
-              )}
-
-              {activeShelfTab === "planning" && (
-                <div
-                  id="dash-shelf-planning"
-                  role="tabpanel"
-                  aria-labelledby="tactical-tab-planning"
-                >
-                  {planToWatch.length === 0 ? (
-                    <div className={styles.emptyDeckBox}>
-                      <div className={styles.emptyDeckCopy}>
-                        <h3 className={styles.emptyDeckTitle}>
-                          {t("pages.dashboard.emptyPlanningTitle")}
-                        </h3>
-                        <p className={styles.emptyDeckDesc}>
-                          {t("pages.dashboard.emptyPlanningDesc")}
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                    <TacticalCarousel
-                      id="dash-shelf-planning"
-                      ariaLabel={t("pages.dashboard.planningCarouselAria")}
-                    >
-                      {planToWatch.map((item) => (
-                        <LibraryShelfCard
-                          key={getAnimeIdentity(item)}
-                          item={item}
-                          onNavigate={handleNavigateToAnime}
-                        />
-                      ))}
-                    </TacticalCarousel>
-                  )}
-                </div>
-              )}
+                  </div>
+                ) : (
+                  <TacticalCarousel
+                    key={activeShelfPanel.panelId}
+                    id={activeShelfPanel.panelId}
+                    ariaLabel={activeShelfPanel.carouselAria}
+                  >
+                    {activeShelfPanel.items.map((item) => (
+                      <LibraryShelfCard
+                        key={getAnimeIdentity(item)}
+                        item={item}
+                        onNavigate={handleNavigateToAnime}
+                      />
+                    ))}
+                  </TacticalCarousel>
+                )}
+              </div>
             </section>
           </>
         )}

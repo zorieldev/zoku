@@ -15,6 +15,7 @@ export function normalizeUserPreferences(settings) {
     closeBehavior: settings?.closeBehavior === 'exit' ? 'exit' : 'tray',
     watchMarkingMode: settings?.watchMarkingMode === 'manual' ? 'manual' : 'automatic',
     completionCleanupPrompt: normalizeCompletionCleanupPrompt(settings?.completionCleanupPrompt),
+    groupHistoryEpisodes: settings?.groupHistoryEpisodes !== false,
     libraryPreferences: {
       rememberViewAndSort: library?.rememberViewAndSort !== false,
       viewMode: library?.viewMode === 'LIST' ? 'LIST' : 'GRID',

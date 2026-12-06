@@ -39,6 +39,7 @@ const TEMP_DOWNLOAD_EXTENSIONS: &[&str] = &["!qb", "part", "bc!"];
 pub struct LibraryState {
     root: Mutex<Option<PathBuf>>,
     watcher: Mutex<Option<LibraryWatcherHandle>>,
+    scope_lock: Mutex<()>,
 }
 
 impl LibraryState {
@@ -46,6 +47,7 @@ impl LibraryState {
         Self {
             root: Mutex::new(None),
             watcher: Mutex::new(None),
+            scope_lock: Mutex::new(()),
         }
     }
 }
@@ -448,79 +450,97 @@ fn ensure_path_not_in_use(path: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn ensure_library_scope<R: Runtime>(
+pub async fn ensure_library_scope<R: Runtime>(
     app: AppHandle<R>,
     path: String,
-    state: State<'_, LibraryState>,
 ) -> Result<LibraryScopeResult, String> {
-    let next_root = if path.trim().is_empty() {
-        None
-    } else {
-        Some(canonicalize_directory(Path::new(&path))?)
-    };
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
 
-    if let Some(root) = next_root.as_deref() {
-        start_library_watcher(&app, &state, root)?;
-    } else {
-        stop_library_watcher(&state)?;
-    }
+        let state = app.state::<LibraryState>();
+        let _scope_guard = state
+            .scope_lock
+            .lock()
+            .map_err(|_| "No se pudo sincronizar el cambio de alcance de la biblioteca.".to_string())?;
+        let next_root = if path.trim().is_empty() {
+            None
+        } else {
+            Some(canonicalize_directory(Path::new(&path))?)
+        };
 
-    let mut guard = state
-        .root
-        .lock()
-        .map_err(|_| "No se pudo acceder al estado de seguridad de la biblioteca.".to_string())?;
-    *guard = next_root;
+        if let Some(root) = next_root.as_deref() {
+            start_library_watcher(&app, &state, root)?;
+        } else {
+            stop_library_watcher(&state)?;
+        }
 
-    Ok(LibraryScopeResult {
-        root_path: guard
-            .as_ref()
-            .map(|root| root.to_string_lossy().to_string())
-            .unwrap_or_default(),
+        let mut guard = state
+            .root
+            .lock()
+            .map_err(|_| "No se pudo acceder al estado de seguridad de la biblioteca.".to_string())?;
+        *guard = next_root;
+
+        Ok(LibraryScopeResult {
+            root_path: guard
+                .as_ref()
+                .map(|root| root.to_string_lossy().to_string())
+                .unwrap_or_default(),
+        })
     })
+    .await
+    .map_err(|error| format!("Error al configurar la biblioteca: {error}"))?
 }
 
 #[tauri::command]
-pub fn scan_library_entries(state: State<'_, LibraryState>) -> Result<LibraryScanResult, String> {
+pub async fn scan_library_entries(
+    state: State<'_, LibraryState>,
+) -> Result<LibraryScanResult, String> {
     let root = current_root(&state)?;
-    let mut directories = Vec::new();
-    let mut root_files = Vec::new();
 
-    for entry in fs::read_dir(&root)
-        .map_err(|error| format!("No se pudo leer la carpeta de biblioteca: {error}"))?
-    {
-        let entry = entry.map_err(|error| format!("No se pudo inspeccionar la biblioteca: {error}"))?;
-        let path = entry.path();
-        let metadata = entry
-            .metadata()
-            .map_err(|error| format!("No se pudo leer metadatos de biblioteca: {error}"))?;
-        let name = entry.file_name().to_string_lossy().to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut directories = Vec::new();
+        let mut root_files = Vec::new();
 
-        if metadata.is_dir() {
-            directories.push(LibraryDirectoryEntry {
-                name,
-                path: path.to_string_lossy().to_string(),
-                files: read_relevant_files(&path)?,
-            });
-            continue;
+        for entry in fs::read_dir(&root)
+            .map_err(|error| format!("No se pudo leer la carpeta de biblioteca: {error}"))?
+        {
+            let entry =
+                entry.map_err(|error| format!("No se pudo inspeccionar la biblioteca: {error}"))?;
+            let path = entry.path();
+            let metadata = entry
+                .metadata()
+                .map_err(|error| format!("No se pudo leer metadatos de biblioteca: {error}"))?;
+            let name = entry.file_name().to_string_lossy().to_string();
+
+            if metadata.is_dir() {
+                directories.push(LibraryDirectoryEntry {
+                    name,
+                    path: path.to_string_lossy().to_string(),
+                    files: read_relevant_files(&path)?,
+                });
+                continue;
+            }
+
+            if metadata.is_file() && is_relevant_extension(&path) {
+                root_files.push(LibraryFileEntry {
+                    name,
+                    path: path.to_string_lossy().to_string(),
+                    modified_at_ms: metadata
+                        .modified()
+                        .ok()
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|duration| duration.as_millis() as u64),
+                });
+            }
         }
 
-        if metadata.is_file() && is_relevant_extension(&path) {
-            root_files.push(LibraryFileEntry {
-                name,
-                path: path.to_string_lossy().to_string(),
-                modified_at_ms: metadata
-                    .modified()
-                    .ok()
-                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|duration| duration.as_millis() as u64),
-            });
-        }
-    }
-
-    Ok(LibraryScanResult {
-        directories,
-        root_files,
+        Ok(LibraryScanResult {
+            directories,
+            root_files,
+        })
     })
+    .await
+    .map_err(|error| format!("El escaneo de biblioteca fallo: {error}"))?
 }
 
 #[tauri::command]
