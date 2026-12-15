@@ -1,6 +1,6 @@
 [package]
 name = "zoku"
-version = "1.1.0"
+version = "1.2.0"
 description = "Desktop anime library organizer and progress tracker."
 authors = ["Zorieldev"]
 license = "GPL-3.0-only"
@@ -27,14 +27,14 @@ serde_json = "1"
 tauri-plugin-store = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-shell = "2"
+tauri-plugin-notification = "2"
 rss = "2.0"
 reqwest = { version = "0.12", features = ["json"] }
 tokio = { version = "1", features = ["full"] }
 regex = "1"
 urlencoding = "2"
-futures = "0.3"
 notify = "6"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_RestartManager", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Pipes", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_UI_Shell"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_RestartManager", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Pipes", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 trash = "5.2.9"
 
 [target.'cfg(windows)'.dependencies]

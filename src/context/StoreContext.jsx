@@ -10,7 +10,9 @@ import {
 } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import i18n, { normalizeUiLanguage, setUiLanguage } from '../i18n';
-import { getStore, setStore, setStoreValues, clearStore, saveStore } from '../services/store';
+import { getStore, setStore, setStoreValues, clearStore, saveStore, resetStoreCache } from '../services/store';
+import { createBackup, restoreBackup, runScheduledBackupIfDue } from '../services/backup';
+import { DEFAULT_BACKUP_SETTINGS, normalizeBackupSettings } from '../utils/backupConfig';
 import { clearSeasonalCache } from '../services/seasonalCache';
 import { hydrateLocalFilesFromAnimes } from '../utils/localFilesPersistence';
 import { createRecentActivityService } from '../services/recentActivity';
@@ -65,12 +67,14 @@ const DEFAULT_SETTINGS = {
   enableEpisodeRatings: true,
   mutedRatingAnimeIds: [],
   dismissedUnlinkedFolders: {},
+  airingReminders: {},
   skippedUpdateVersion: null,
   uiLanguage: normalizeUiLanguage(undefined),
+  backup: DEFAULT_BACKUP_SETTINGS,
   ...normalizeUserPreferences({}),
 };
 
-function normalizeSettings(settings, folderPath) {
+function normalizeSettings(settings, folderPath, myAnimes = null) {
   const nextSettings = settings || DEFAULT_SETTINGS;
   const normalizedPlayerConfig = isValidPlayerConfig(nextSettings?.playerConfig)
     ? buildPlayerConfig(nextSettings.playerConfig)
@@ -103,6 +107,23 @@ function normalizeSettings(settings, folderPath) {
   const rawSkippedVersion = typeof nextSettings?.skippedUpdateVersion === 'string'
     ? nextSettings.skippedUpdateVersion.trim()
     : '';
+  const rawReminders = nextSettings?.airingReminders;
+  const airingReminders = {};
+  const hasKnownAnimes = myAnimes && typeof myAnimes === 'object' && !Array.isArray(myAnimes);
+  if (rawReminders && typeof rawReminders === 'object' && !Array.isArray(rawReminders)) {
+    for (const [rawId, value] of Object.entries(rawReminders)) {
+      const normalizedId = String(rawId);
+      if (hasKnownAnimes && !Object.hasOwn(myAnimes, normalizedId)) continue;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      const enabled = Boolean(value.enabled);
+      const parsedEp = Number(value.lastNotifiedEpisode);
+      const lastNotifiedEpisode =
+        Number.isSafeInteger(parsedEp) && parsedEp > 0 ? parsedEp : null;
+      if (enabled || lastNotifiedEpisode !== null) {
+        airingReminders[normalizedId] = { enabled, lastNotifiedEpisode };
+      }
+    }
+  }
 
   return {
     ...DEFAULT_SETTINGS,
@@ -118,7 +139,9 @@ function normalizeSettings(settings, folderPath) {
     enableEpisodeRatings: nextSettings?.enableEpisodeRatings !== false,
     mutedRatingAnimeIds: normalizedMuted,
     dismissedUnlinkedFolders: nextSettings?.dismissedUnlinkedFolders || {},
+    airingReminders,
     skippedUpdateVersion: rawSkippedVersion || null,
+    backup: normalizeBackupSettings(nextSettings?.backup),
   };
 }
 
@@ -154,10 +177,18 @@ export function StoreProvider({ children }) {
   }
   const activityService = activityServiceRef.current;
   const clearAllDataPromiseRef = useRef(null);
+  const restorePromiseRef = useRef(null);
+  const isRestoringRef = useRef(false);
+  const scheduledBackupTriggeredRef = useRef(false);
   const dataResetParticipants = useRef(new Set());
+  const dataRestoreParticipants = useRef(new Set());
   const registerDataReset = useCallback((reset) => {
     dataResetParticipants.current.add(reset);
     return () => dataResetParticipants.current.delete(reset);
+  }, []);
+  const registerDataRestore = useCallback((restore) => {
+    dataRestoreParticipants.current.add(restore);
+    return () => dataRestoreParticipants.current.delete(restore);
   }, []);
 
   const normalizeLibraryPath = useCallback((path) => {
@@ -166,20 +197,22 @@ export function StoreProvider({ children }) {
   }, []);
 
   const ensureLibraryScope = useCallback(
-    (folderPath, generation) => {
+    (folderPath, generation, { onStatus } = {}) => {
+      const applyStatus = onStatus ?? ((ready, err) => {
+        setLibraryScopeError(err);
+        setLibraryScopeReady(ready);
+      });
       const operation = scopeQueueRef.current.then(async () => {
         if (scopeGenerationRef.current !== generation) return null;
         try {
           const result = await invoke('ensure_library_scope', { path: folderPath || '' });
           if (scopeGenerationRef.current !== generation) return null;
-          setLibraryScopeError(null);
-          setLibraryScopeReady(true);
+          applyStatus(true, null);
           return normalizeLibraryPath(result?.rootPath || folderPath || '');
         } catch (error) {
           if (scopeGenerationRef.current !== generation) return null;
           console.error('[Store] Error asegurando scope de biblioteca:', error);
-          setLibraryScopeError(i18n.t('errors.store.scopeAuthorizeCurrent'));
-          setLibraryScopeReady(false);
+          applyStatus(false, i18n.t('errors.store.scopeAuthorizeCurrent'));
           return null;
         }
       });
@@ -236,116 +269,131 @@ export function StoreProvider({ children }) {
     [processQueue],
   );
 
-  const reloadStore = useCallback(() => {
-    setReloadToken((token) => token + 1);
-  }, []);
-
-  useEffect(() => {
-    async function loadData() {
-      const seq = ++loadSeqRef.current;
-      const isInitialHydration = !isLoadedRef.current;
-      const storeStateAtLoadStart = storeStateRef.current;
-      const myAnimesAtLoadStart = storeStateAtLoadStart.myAnimes;
-      setLoadError(null);
-      setLoading(true);
-      // La hidratación inicial debe inicializar la cola antes de procesar cambios de raíz pendientes.
-      if (isLoadedRef.current) {
-        while (rootTransitionsRef.current.size > 0) {
-          await Promise.all(rootTransitionsRef.current);
-        }
-        if (seq !== loadSeqRef.current) return;
+  const loadData = useCallback(async ({ silent = false, deferPublish = false } = {}) => {
+    const seq = ++loadSeqRef.current;
+    const isInitialHydration = !isLoadedRef.current;
+    const storeStateAtLoadStart = storeStateRef.current;
+    const myAnimesAtLoadStart = storeStateAtLoadStart.myAnimes;
+    setLoadError(null);
+    if (!silent) setLoading(true);
+    // La hidratación inicial debe inicializar la cola antes de procesar cambios de raíz pendientes.
+    if (isLoadedRef.current) {
+      while (rootTransitionsRef.current.size > 0) {
+        await Promise.all(rootTransitionsRef.current);
       }
-      const scopeGeneration = ++scopeGenerationRef.current;
-      try {
-        const [folderPathValue, myAnimesValue, localFilesValue, inboxItemsValue, settingsValue] =
-          await Promise.all([
-            getStore('folderPath', { clone: false }),
-            getStore('myAnimes', { clone: false }),
-            getStore('localFiles', { clone: false }),
-            getStore('inboxItems', { clone: false }),
-            getStore('settings', { clone: false }),
-          ]);
-        const folderPath = folderPathValue || '';
-        if (scopeGenerationRef.current === scopeGeneration) requestedScopeRootRef.current = normalizeLibraryPath(folderPath);
-        const myAnimes = myAnimesValue || {};
-        const normalizedMyAnimes = normalizeStoredAnimeKeys(myAnimes);
-        const localFiles = hydrateLocalFilesFromAnimes(localFilesValue || {}, normalizedMyAnimes);
-        const rawInboxItems = Array.isArray(inboxItemsValue) ? inboxItemsValue : [];
-        const settings = normalizeSettings(settingsValue, folderPath);
-        const canonicalFolderPath =
-          (await ensureLibraryScope(folderPath, scopeGeneration)) ?? normalizeLibraryPath(folderPath);
+      if (seq !== loadSeqRef.current) return { ok: false, superseded: true };
+    }
+    const scopeGeneration = ++scopeGenerationRef.current;
+    let deferredScopeStatus = null;
+    try {
+      const [folderPathValue, myAnimesValue, localFilesValue, inboxItemsValue, settingsValue] =
+        await Promise.all([
+          getStore('folderPath', { clone: false }),
+          getStore('myAnimes', { clone: false }),
+          getStore('localFiles', { clone: false }),
+          getStore('inboxItems', { clone: false }),
+          getStore('settings', { clone: false }),
+        ]);
+      const folderPath = folderPathValue || '';
+      if (scopeGenerationRef.current === scopeGeneration) requestedScopeRootRef.current = normalizeLibraryPath(folderPath);
+      const myAnimes = myAnimesValue || {};
+      const normalizedMyAnimes = normalizeStoredAnimeKeys(myAnimes);
+      const localFiles = hydrateLocalFilesFromAnimes(localFilesValue || {}, normalizedMyAnimes);
+      const rawInboxItems = Array.isArray(inboxItemsValue) ? inboxItemsValue : [];
+      const settings = normalizeSettings(settingsValue, folderPath, normalizedMyAnimes);
+      const canonicalFolderPath =
+        (await ensureLibraryScope(
+          folderPath,
+          scopeGeneration,
+          deferPublish
+            ? { onStatus: (ready, err) => { deferredScopeStatus = { ready, err }; } }
+            : undefined,
+        )) ?? normalizeLibraryPath(folderPath);
 
-        if (scopeGenerationRef.current === scopeGeneration) requestedScopeRootRef.current = canonicalFolderPath;
-        const inboxItems = sanitizeInboxItems(rawInboxItems, {
-          localFiles,
-          myAnimes,
-        });
+      if (scopeGenerationRef.current === scopeGeneration) requestedScopeRootRef.current = canonicalFolderPath;
+      const inboxItems = sanitizeInboxItems(rawInboxItems, {
+        localFiles,
+        myAnimes,
+      });
 
-        // Una solicitud de scope posterior ya controla la raíz visible; la hidratación inicial
-        // sigue preparando la cola sin publicar la raíz obsoleta.
-        if (seq !== loadSeqRef.current) return;
-        const loadedData = {
-          folderPath: canonicalFolderPath,
-          myAnimes,
-          localFiles,
-          inboxItems,
-          settings,
-        };
-        let migrationQueued = false;
-        const concurrentMyAnimeUpdate =
-          !isInitialHydration && storeStateRef.current.myAnimes !== myAnimesAtLoadStart;
-        if (normalizedMyAnimes !== myAnimes && !concurrentMyAnimeUpdate) {
-          if (isInitialHydration) {
-            storeStateRef.current = loadedData;
-            isLoadedRef.current = true;
-          }
-          const expectedCurrentMap = isInitialHydration ? myAnimes : myAnimesAtLoadStart;
-          migrationQueued = true;
-          await persistAnimeKeyMigration(myAnimes, normalizedMyAnimes, seq, expectedCurrentMap);
-          if (seq !== loadSeqRef.current) return;
-          loadedData.myAnimes = storeStateRef.current.myAnimes;
-        } else if (concurrentMyAnimeUpdate) {
-          loadedData.myAnimes = storeStateRef.current.myAnimes;
+      // Una solicitud de scope posterior ya controla la raíz visible; la hidratación inicial
+      // sigue preparando la cola sin publicar la raíz obsoleta.
+      if (seq !== loadSeqRef.current) return { ok: false, superseded: true };
+      const loadedData = {
+        folderPath: canonicalFolderPath,
+        myAnimes,
+        localFiles,
+        inboxItems,
+        settings,
+      };
+      let migrationQueued = false;
+      const concurrentMyAnimeUpdate =
+        !isInitialHydration && storeStateRef.current.myAnimes !== myAnimesAtLoadStart;
+      if (normalizedMyAnimes !== myAnimes && !concurrentMyAnimeUpdate) {
+        if (isInitialHydration) {
+          storeStateRef.current = loadedData;
+          isLoadedRef.current = true;
         }
+        const expectedCurrentMap = isInitialHydration ? myAnimes : myAnimesAtLoadStart;
+        migrationQueued = true;
+        await persistAnimeKeyMigration(myAnimes, normalizedMyAnimes, seq, expectedCurrentMap);
+        if (seq !== loadSeqRef.current) return { ok: false, superseded: true };
+        loadedData.myAnimes = storeStateRef.current.myAnimes;
+      } else if (concurrentMyAnimeUpdate) {
+        loadedData.myAnimes = storeStateRef.current.myAnimes;
+      }
 
-        if (!isInitialHydration) {
-          for (const key of Object.keys(loadedData)) {
-            if (storeStateRef.current[key] !== storeStateAtLoadStart[key]) {
-              loadedData[key] = storeStateRef.current[key];
+      if (!isInitialHydration) {
+        for (const key of Object.keys(loadedData)) {
+          if (storeStateRef.current[key] !== storeStateAtLoadStart[key]) {
+            loadedData[key] = storeStateRef.current[key];
+          }
+        }
+      }
+
+      if (scopeGenerationRef.current !== scopeGeneration) {
+        if (!isLoadedRef.current || isInitialHydration) {
+          const currentData = migrationQueued && isInitialHydration
+            ? storeStateRef.current
+            : loadedData;
+          storeStateRef.current = currentData;
+          isLoadedRef.current = true;
+          const pendingRoot = requestedScopeRootRef.current ?? '';
+          const pendingData = {
+            ...currentData,
+            folderPath: pendingRoot,
+            localFiles: pendingRoot === normalizeLibraryPath(folderPath) ? currentData.localFiles : {},
+          };
+          const commitPending = () => {
+            if (deferredScopeStatus) {
+              setLibraryScopeError(deferredScopeStatus.err);
+              setLibraryScopeReady(deferredScopeStatus.ready);
             }
-          }
-        }
-
-        if (scopeGenerationRef.current !== scopeGeneration) {
-          if (!isLoadedRef.current || isInitialHydration) {
-            const currentData = migrationQueued && isInitialHydration
-              ? storeStateRef.current
-              : loadedData;
-            storeStateRef.current = currentData;
-            isLoadedRef.current = true;
-            const pendingRoot = requestedScopeRootRef.current ?? '';
-            const pendingData = {
-              ...currentData,
-              folderPath: pendingRoot,
-              localFiles: pendingRoot === normalizeLibraryPath(folderPath) ? currentData.localFiles : {},
-            };
             storeStateRef.current = pendingData;
             setData(pendingData);
             processQueue();
+          };
+          if (deferPublish) {
+            storeStateRef.current = pendingData;
+            return { ok: true, commit: commitPending };
           }
-          return;
+          commitPending();
         }
-        isLoadedRef.current = true;
-        if (migrationQueued && isInitialHydration) {
-          setData(storeStateRef.current);
-        } else {
-          storeStateRef.current = loadedData;
-          setData(loadedData);
+        return { ok: true, commit: () => {} };
+      }
+      isLoadedRef.current = true;
+      const finalData = migrationQueued && isInitialHydration ? storeStateRef.current : loadedData;
+      const shouldSaveSanitizedInbox =
+        inboxItems.length !== rawInboxItems.length ||
+        JSON.stringify(inboxItems) !== JSON.stringify(rawInboxItems);
+      const commit = () => {
+        if (deferredScopeStatus) {
+          setLibraryScopeError(deferredScopeStatus.err);
+          setLibraryScopeReady(deferredScopeStatus.ready);
         }
-        if (
-          inboxItems.length !== rawInboxItems.length ||
-          JSON.stringify(inboxItems) !== JSON.stringify(rawInboxItems)
-        ) {
+        storeStateRef.current = finalData;
+        setData(finalData);
+        if (shouldSaveSanitizedInbox) {
           writeQueue.current.push(async () => {
             if (storeStateRef.current.inboxItems !== inboxItems) return;
             try {
@@ -356,20 +404,31 @@ export function StoreProvider({ children }) {
           });
         }
         processQueue();
-      } catch (error) {
-        console.error('[Store] Error al cargar datos:', error);
-        if (seq !== loadSeqRef.current) return;
-        setLoadError('No se pudieron cargar los datos guardados.');
-        if (scopeGenerationRef.current === scopeGeneration) setLibraryScopeReady(false);
-      } finally {
-        if (seq === loadSeqRef.current) setLoading(false);
+      };
+      if (deferPublish) {
+        storeStateRef.current = finalData;
+        return { ok: true, commit };
       }
+      commit();
+      return { ok: true, commit };
+    } catch (error) {
+      console.error('[Store] Error al cargar datos:', error);
+      if (seq !== loadSeqRef.current) return { ok: false, superseded: true };
+      setLoadError('No se pudieron cargar los datos guardados.');
+      if (scopeGenerationRef.current === scopeGeneration) setLibraryScopeReady(false);
+      return { ok: false, error };
+    } finally {
+      if (!silent && seq === loadSeqRef.current) setLoading(false);
     }
-    loadData();
-    // normalizeLibraryPath es useCallback estable ([]): se incluye por
-    // completitud de deps sin cambiar el comportamiento. reloadToken permite
-    // re-ejecutar la carga a pedido de la UI (reloadStore).
-  }, [ensureLibraryScope, normalizeLibraryPath, persistAnimeKeyMigration, processQueue, reloadToken]);
+  }, [ensureLibraryScope, normalizeLibraryPath, persistAnimeKeyMigration, processQueue]);
+
+  const reloadStore = useCallback(() => {
+    setReloadToken((token) => token + 1);
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData, reloadToken]);
 
   // Carga aislada: el exito o fallo de actividad nunca condiciona el store principal.
   useEffect(() => {
@@ -385,8 +444,22 @@ export function StoreProvider({ children }) {
     };
   }, [activityService]);
 
+  useEffect(() => {
+    if (loading || loadError || scheduledBackupTriggeredRef.current) return undefined;
+    const timerId = window.setTimeout(() => {
+      scheduledBackupTriggeredRef.current = true;
+      void runScheduledBackupIfDue().catch(() => {});
+    }, 1500);
+    return () => window.clearTimeout(timerId);
+  }, [loading, loadError]);
+
   const updateStore = useCallback(
     (key, valueOrAction, options) => {
+      if (isRestoringRef.current) {
+        return Promise.reject(
+          Object.assign(new Error(i18n.t('config.data.backups.errors.busy')), { code: 'busy' }),
+        );
+      }
       return new Promise((resolve, reject) => {
         const timing = options?.timing;
         markTiming(timing, 'enqueue');
@@ -442,7 +515,13 @@ export function StoreProvider({ children }) {
     [processQueue],
   );
 
-  const updateTransaction = useCallback(updater => new Promise((resolve, reject) => {
+  const updateTransaction = useCallback(updater => {
+    if (isRestoringRef.current) {
+      return Promise.reject(
+        Object.assign(new Error(i18n.t('config.data.backups.errors.busy')), { code: 'busy' }),
+      );
+    }
+    return new Promise((resolve, reject) => {
     if (!isLoadedRef.current) {
       reject(new Error(i18n.t('errors.store.storeNotReady')));
       return;
@@ -470,7 +549,8 @@ export function StoreProvider({ children }) {
       }
     });
     processQueue();
-  }), [processQueue]);
+  });
+  }, [processQueue]);
 
   const setFolderPath = useCallback(
     async (path) => {
@@ -560,6 +640,11 @@ export function StoreProvider({ children }) {
 
   const clearAllData = useCallback(() => {
     if (clearAllDataPromiseRef.current) return clearAllDataPromiseRef.current;
+    if (restorePromiseRef.current) {
+      return Promise.reject(
+        Object.assign(new Error(i18n.t('config.data.backups.errors.busy')), { code: 'busy' }),
+      );
+    }
     // Invalidar primero los tokens de scope: productores viejos y Undo quedan
     // descartados aunque el reset de actividad falle.
     const generation = ++scopeGenerationRef.current;
@@ -574,6 +659,10 @@ export function StoreProvider({ children }) {
       const prepared = [];
       try {
         for (const prepare of dataResetParticipants.current) prepared.push(await prepare());
+        await flushPendingWrites().catch(() => {});
+        await createBackup('pre-clear').catch((error) => {
+          console.warn('[Store] Respaldo pre-borrado omitido:', error);
+        });
         resetStage = 'activity';
         await activityService.reset();
         activityReset = true;
@@ -642,7 +731,74 @@ export function StoreProvider({ children }) {
     });
     clearAllDataPromiseRef.current = tracked;
     return tracked;
-  }, [processQueue, ensureLibraryScope, activityService, libraryScopeReady, libraryScopeError]);
+  }, [processQueue, ensureLibraryScope, activityService, libraryScopeReady, libraryScopeError, flushPendingWrites]);
+
+  const restoreFromBackup = useCallback(
+    (source) => {
+      if (restorePromiseRef.current) return restorePromiseRef.current;
+      if (clearAllDataPromiseRef.current) {
+        return Promise.reject(
+          Object.assign(new Error(i18n.t('config.data.backups.errors.busy')), { code: 'busy' }),
+        );
+      }
+      isRestoringRef.current = true;
+      const run = (async () => {
+        const prepared = [];
+        let activityClosed = false;
+        let reloadSucceeded = false;
+        try {
+          await flushPendingWrites();
+          scopeGenerationRef.current += 1;
+          for (const prepare of dataRestoreParticipants.current) {
+            prepared.push(await prepare());
+          }
+          await activityService.drainForRestore();
+          activityClosed = true;
+
+          const result = await restoreBackup(source);
+
+          await resetStoreCache();
+
+          const loaded = await loadData({ silent: true, deferPublish: true });
+          if (!loaded?.ok) {
+            throw loaded?.error || new Error(i18n.t('config.data.backups.errors.io'));
+          }
+          await Promise.all([
+            activityService.reload(),
+            ...prepared.map((entry) => entry.reload()),
+          ]);
+          reloadSucceeded = true;
+          isRestoringRef.current = false;
+          loaded.commit();
+
+          return {
+            ...result,
+            restoredSettings: storeStateRef.current.settings,
+          };
+        } finally {
+          isRestoringRef.current = false;
+          if (!reloadSucceeded) {
+            for (const entry of prepared.reverse()) {
+              try {
+                entry.abort();
+              } catch (error) {
+                console.error('[Store] No se pudo liberar la restauración:', error);
+              }
+            }
+            if (activityClosed) activityService.resume();
+          }
+        }
+      })();
+      const tracked = run.finally(() => {
+        if (restorePromiseRef.current === tracked) restorePromiseRef.current = null;
+      });
+      restorePromiseRef.current = tracked;
+      return tracked;
+    },
+    [activityService, flushPendingWrites, loadData],
+  );
+
+  const getLatestStoreSnapshot = useCallback(() => storeStateRef.current, []);
 
   const retryLibraryScope = useCallback(async () => {
     const generation = ++scopeGenerationRef.current;
@@ -845,8 +1001,11 @@ export function StoreProvider({ children }) {
       setSettings,
       updateTransaction,
       registerDataReset,
+      registerDataRestore,
       flushPendingWrites,
       clearAllData,
+      restoreFromBackup,
+      getLatestStoreSnapshot,
       retryLibraryScope,
       reloadStore,
       getActivityScopeToken,
@@ -873,8 +1032,11 @@ export function StoreProvider({ children }) {
       setSettings,
       updateTransaction,
       registerDataReset,
+      registerDataRestore,
       flushPendingWrites,
       clearAllData,
+      restoreFromBackup,
+      getLatestStoreSnapshot,
       retryLibraryScope,
       reloadStore,
       getActivityScopeToken,

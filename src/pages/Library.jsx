@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../hooks/useStore';
 import { useToast } from '../hooks/useToast';
 import { useLibrary } from '../context/LibraryContext';
+import { useOptionalPlaybackContext } from '../context/PlaybackContext';
 import useSafeAsync from '../hooks/useSafeAsync';
-import { deleteFolderFromDisk, deleteVirtualFolderFiles, selectFolder } from '../services/fileSystem';
+import { deleteFolderFromDisk, deleteVirtualFolderFiles, openLibraryFolder, selectFolder } from '../services/fileSystem';
 import { acceptSuggestedFolder, unlinkAnimeFolder, isAvailableLinkFolder } from '../utils/linkingState';
 import { getRemainingAnimeFiles } from '../utils/deletionFiles';
 import { getAnimeProgressDetails } from '../utils/animeProgress';
@@ -28,6 +29,7 @@ import styles from './Library.module.css';
 import SearchLocal from '../components/anime/SearchLocal';
 import { normalizeSearchText } from '../utils/searchText';
 import { GridIcon, ListIcon, FolderIcon, AlertCircleIcon } from '../components/icons';
+import { formatDisplayPath } from '../utils/backupConfig';
 
 const LIBRARY_PAGE_SIZE = 35;
 
@@ -89,6 +91,7 @@ function Library() {
   const { data, loading, libraryScopeReady, libraryScopeError, loadError, reloadStore, setMyAnimes, setFolderPath, setSettings, retryLibraryScope } =
     useStore();
   const { performSync, performAutomaticSync = performSync, syncLibraryDetailed, syncing, localFilesIndex, lastSyncTime, scanError, libraryAvailability } = useLibrary();
+  const playback = useOptionalPlaybackContext();
   const { showToast } = useToast();
   const availabilityRef = useRef(libraryAvailability);
   availabilityRef.current = { availability: libraryAvailability, root: normalizeLibraryRoot(data.folderPath) };
@@ -1075,6 +1078,25 @@ function Library() {
     void commitLibraryFolderLink(linkingAnime, folderKey, 'picker');
   };
 
+  const handlePlayNextEpisode = async (item) => {
+    if (!item?.nextEpisodeFile?.path || typeof playback?.playEpisode !== 'function') return;
+    await playback.playEpisode({
+      animeId: item.malId,
+      episodeNumber: item.nextEpisode,
+      filePath: item.nextEpisodeFile.path,
+      candidateFiles: item.candidateFiles || [],
+    });
+  };
+
+  const handleOpenAnimeFolder = async (item) => {
+    const folderPath = item?.folderMatch?.physicalPath;
+    if (!folderPath || !data.folderPath) return;
+    const result = await openLibraryFolder(folderPath, data.folderPath);
+    if (!result?.ok) {
+      showToast(result?.error || t('pages.library.modals.openFolderError'), 'warn');
+    }
+  };
+
   const cardHandlersRef = useRef(null);
   cardHandlersRef.current = {
     handleOpenAnimeEntry,
@@ -1082,6 +1104,9 @@ function Library() {
     handleUnlinkAnime,
     handleDeleteAnimeEntry,
     promptRemoveFromLibrary,
+    handlePlayNextEpisode,
+    handleOpenAnimeFolder,
+    canPlayFromLibrary: typeof playback?.playEpisode === 'function',
     titleLanguage,
   };
   const cardActionsByItemRef = useRef(new WeakMap());
@@ -1093,6 +1118,12 @@ function Library() {
         onLink: () => cardHandlersRef.current.handleLinkAnime(item),
         onUnlink: () => cardHandlersRef.current.handleUnlinkAnime(item),
         onDelete: () => cardHandlersRef.current.handleDeleteAnimeEntry(item),
+        onPlayNext: item.nextEpisodeFile && cardHandlersRef.current.canPlayFromLibrary
+          ? () => cardHandlersRef.current.handlePlayNextEpisode(item)
+          : undefined,
+        onOpenFolder: item.canOpenFolder
+          ? () => cardHandlersRef.current.handleOpenAnimeFolder(item)
+          : undefined,
         onRemove: () =>
           cardHandlersRef.current.promptRemoveFromLibrary(
             item.malId,
@@ -1237,7 +1268,7 @@ function Library() {
               refreshTitle={t('pages.library.rescanTooltip')}
               tooltipContent={
                 data.folderPath
-                  ? t('pages.library.folderTooltip', { path: data.folderPath.replace(/^\\\\\?\\/, '') })
+                  ? t('pages.library.folderTooltip', { path: formatDisplayPath(data.folderPath) })
                   : t('pages.library.clickToRescan')
               }
             />
@@ -1567,6 +1598,8 @@ function Library() {
                       onUnlink={actions.onUnlink}
                       isUnlinking={unlinkingIds.has(item.malId)}
                       onDelete={actions.onDelete}
+                      onPlayNext={actions.onPlayNext}
+                      onOpenFolder={actions.onOpenFolder}
                       onRemove={actions.onRemove}
                     />
                   );

@@ -518,6 +518,63 @@ export function createRatingDraftService({
     };
     return { abort, commit: () => committing ??= commitReset() };
   };
+  const prepareRestore = async () => {
+    if (resetSession || inflight.size || discards.size || operations.size) {
+      throw new Error(i18n.t('errors.ratingDrafts.pendingBeforeReset'));
+    }
+    const token = {};
+    resetSession = token;
+    clearTimeout(idleTimer);
+    clearTimeout(maxTimer);
+    maxTimer = undefined;
+    state = { ...state, resetting: true };
+    notify();
+
+    const abort = () => {
+      if (resetSession !== token) return;
+      resetSession = null;
+      state = { ...state, resetting: false };
+      notify();
+    };
+
+    try {
+      if (state.ready) await flush();
+    } catch (error) {
+      abort();
+      throw error;
+    }
+
+    const reload = async () => {
+      if (resetSession !== token) throw new Error(i18n.t('errors.ratingDrafts.resetFinished'));
+      clearTimeout(idleTimer);
+      clearTimeout(maxTimer);
+      maxTimer = undefined;
+      const previousKeys = [...new Set([...records.keys(), ...listeners.keys()])];
+      records.clear();
+      retiredRecords = [];
+      committedGenerations.clear();
+      savedKeys.clear();
+      resolutions.clear();
+      operations.clear();
+      sessions.clear();
+      revision += 1;
+      persisted = revision;
+      loading = null;
+      resetSession = null;
+      state = {
+        ...state,
+        ready: false,
+        error: '',
+        persistenceError: '',
+        resetting: false,
+      };
+      previousKeys.forEach((key) => notify(key));
+      notify();
+      await load();
+    };
+
+    return { abort, reload };
+  };
   return {
     load,
     flush,
@@ -527,6 +584,7 @@ export function createRatingDraftService({
     wasCommitted: (key, generation) => (committedGenerations.get(key) || 0) >= generation,
     discard,
     prepareReset,
+    prepareRestore,
     clearAll: async () => {
       const reset = await prepareReset();
       try { await reset.commit(); } finally { reset.abort(); }

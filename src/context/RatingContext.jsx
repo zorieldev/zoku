@@ -28,15 +28,17 @@ const RatingContext = createContext(null);
 const EMPTY_PENDING_ITEMS = [];
 
 export function RatingProvider({ children }) {
-  const { data, loading, loadError, reloadStore, updateTransaction, registerDataReset, setInboxItems, setSettings } = useStore();
+  const { data, loading, loadError, reloadStore, updateTransaction, registerDataReset, registerDataRestore, getLatestStoreSnapshot, setInboxItems, setSettings } = useStore();
   const [autoOpenReviewId, setAutoOpenReviewId] = useState(null);
   const [deferredItemIds, setDeferredItemIds] = useState(() => new Set());
   const dataRef = useRef(data);
+  const getSnapshotRef = useRef(getLatestStoreSnapshot);
+  getSnapshotRef.current = getLatestStoreSnapshot;
   const commitRecordRef = useRef(null);
   const serviceRef = useRef(null);
   if (!serviceRef.current) serviceRef.current = createRatingDraftService({
-    getAnime: (id) => dataRef.current.myAnimes?.[id],
-    getDefaultMode: () => dataRef.current.settings?.diaryConfig?.mode,
+    getAnime: (id) => (getSnapshotRef.current?.() ?? dataRef.current).myAnimes?.[id],
+    getDefaultMode: () => (getSnapshotRef.current?.() ?? dataRef.current).settings?.diaryConfig?.mode,
     commit: (record) => commitRecordRef.current(record),
   });
   const draftService = serviceRef.current;
@@ -50,6 +52,21 @@ export function RatingProvider({ children }) {
   useEffect(() => { ratingAutosave.start(); return () => ratingAutosave.pause(); }, [ratingAutosave]);
   const hasAnime = useCallback((id) => Boolean(data.myAnimes?.[id]), [data.myAnimes]);
   useEffect(() => registerDataReset?.(draftService.prepareReset), [registerDataReset, draftService]);
+  useEffect(
+    () =>
+      registerDataRestore?.(async () => {
+        const handle = await draftService.prepareRestore();
+        return {
+          abort: handle.abort,
+          reload: async () => {
+            setAutoOpenReviewId(null);
+            setDeferredItemIds(new Set());
+            await handle.reload();
+          },
+        };
+      }),
+    [registerDataRestore, draftService],
+  );
   useEffect(() => {
     if (!loading && !loadError) void draftService.load();
     return () => { void draftService.flush().catch(() => {}); };

@@ -114,6 +114,7 @@ pub(crate) fn request_exit<R: Runtime>(app: &AppHandle<R>) {
             runtime
                 .is_quitting
                 .store(true, std::sync::atomic::Ordering::SeqCst);
+            crate::discord_rpc::clear_on_exit(app);
             app.exit(0);
         }
         Ok(Some(request_id)) => {
@@ -162,6 +163,7 @@ pub(crate) fn resolve_exit_request(
         }
     }
     if matches!(decision, ExitDecision::Exit) {
+        crate::discord_rpc::clear_on_exit(&app);
         app.exit(0);
     }
     Ok(())

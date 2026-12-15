@@ -2,6 +2,7 @@ import { useMemo, useState, useCallback, useEffect, useRef, memo } from 'react';
 import { useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../hooks/useStore';
+import { useToast } from '../hooks/useToast';
 import { useTitleLanguage } from '../hooks/useTitleLanguage';
 import { getPreferredAnimeTitle } from '../utils/animeEntry';
 import { useAnime } from '../context/AnimeContext';
@@ -35,7 +36,8 @@ import {
 } from '../utils/recentEpisodes';
 import { getEffectiveTorrentSourceFansub } from '../utils/torrentConfig';
 import TacticalTabs from '../components/ui/TacticalTabs';
-import { CalendarIcon, ChevronDownIcon, ClockIcon } from '../components/icons';
+import Tooltip from '../components/ui/Tooltip';
+import { BellIcon, CalendarIcon, ChevronDownIcon, ClockIcon } from '../components/icons';
 import styles from './Recent.module.css';
 
 function SolidDownloadIcon() {
@@ -337,7 +339,8 @@ function Recent() {
     () => RECENT_TAB_META.map((tab) => ({ ...tab, label: t(tab.labelKey) })),
     [t],
   );
-  const { data } = useStore();
+  const { data, setSettings } = useStore();
+  const { showToast } = useToast() || {};
   const { loading, error, retryFetch, isOnline, getAniListRateLimitCooldown } = useAnime();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -616,6 +619,13 @@ function Recent() {
   }, [myAiringAnime, nowMs, stableLocalMaxEpisodesMap]);
 
   const nowMsRef = useRef(nowMs);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   useEffect(() => {
     nowMsRef.current = nowMs;
   }, [nowMs]);
@@ -977,6 +987,42 @@ function Recent() {
     if (canRetryExtra) retryExtra();
   };
 
+  const handleToggleReminder = useCallback(
+    async (animeId, title) => {
+      if (!animeId || typeof setSettings !== 'function') return;
+      const key = String(animeId);
+      let nextEnabled = false;
+      try {
+        await setSettings((prev) => {
+          const currentMap = prev?.airingReminders || {};
+          const existing = currentMap[key] || {};
+          nextEnabled = !existing.enabled;
+          return {
+            ...prev,
+            airingReminders: {
+              ...currentMap,
+              [key]: {
+                ...existing,
+                enabled: nextEnabled,
+              },
+            },
+          };
+        });
+        if (mountedRef.current) {
+          showToast?.(
+            nextEnabled
+              ? t('pages.recent.reminderEnabledToast', { title })
+              : t('pages.recent.reminderDisabledToast', { title }),
+            'info',
+          );
+        }
+      } catch (error) {
+        console.warn('[Recent] Error guardando recordatorio de emision:', error);
+      }
+    },
+    [setSettings, showToast, t],
+  );
+
   if (error && allAiringAnime.length === 0 && !loading && !loadingExtra) {
     return (
       <div className={styles.page}>
@@ -1324,6 +1370,11 @@ function Recent() {
                       ? t('pages.recent.noDateBadge')
                       : null;
                   const scheduleTitle = getPreferredAnimeTitle(anime, titleLanguage, anime.title || '');
+                  const trackedId = String(anime.malId || anime.mal_id || '');
+                  const isTrackedSeries = Boolean(trackedId && data?.myAnimes?.[trackedId]);
+                  const isReminderActive = Boolean(
+                    isTrackedSeries && data?.settings?.airingReminders?.[trackedId]?.enabled,
+                  );
                   return (
                     <div
                       key={getAnimeKey(anime)}
@@ -1427,11 +1478,41 @@ function Recent() {
                           )}
                           {/* La hora solo acompaña estados con fecha real: en SIN FECHA
                               airingAt es la del último episodio (pasado) y confundiría. */}
-                          {status !== 'hiatus_or_unknown' && (
-                            <span className={styles.scheduleTime}>
-                              {formatTime24h(new Date(airingAt))}
-                            </span>
-                          )}
+                          <div className={styles.scheduleMetaRight}>
+                            {status !== 'hiatus_or_unknown' && (
+                              <span className={styles.scheduleTime}>
+                                {formatTime24h(new Date(airingAt))}
+                              </span>
+                            )}
+                            {isTrackedSeries && !isFinale && status !== 'hiatus_or_unknown' && typeof setSettings === 'function' && (
+                              <Tooltip
+                                content={
+                                  isReminderActive
+                                    ? t('pages.recent.reminderOnTooltip')
+                                    : t('pages.recent.reminderOffTooltip')
+                                }
+                                position="top"
+                              >
+                                <button
+                                  type="button"
+                                  className={styles.reminderToggleBtn}
+                                  data-active={isReminderActive || undefined}
+                                  aria-pressed={isReminderActive}
+                                  aria-label={
+                                    isReminderActive
+                                      ? t('pages.recent.reminderOnAria', { title: scheduleTitle })
+                                      : t('pages.recent.reminderOffAria', { title: scheduleTitle })
+                                  }
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    handleToggleReminder(trackedId, scheduleTitle);
+                                  }}
+                                >
+                                  <BellIcon size={13} />
+                                </button>
+                              </Tooltip>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>

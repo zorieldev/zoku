@@ -493,8 +493,45 @@
   min-width: 0;
 }
 
-.sidebarRemoveTooltip {
+.sidebarRemoveTooltip,
+.sidebarReminderTooltip {
   flex: 0 0 36px;
+}
+
+.sidebarReminderBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition:
+    color var(--transition-hover-out-fast),
+    border-color var(--transition-hover-out-fast),
+    background-color var(--transition-hover-out-fast);
+}
+
+.sidebarReminderBtn:hover {
+  color: var(--yellow);
+  border-color: var(--yellow-dim);
+  background: rgba(232, 240, 0, 0.06);
+  transition-duration: var(--dur-instant);
+}
+
+.sidebarReminderBtn[data-active='true'] {
+  color: var(--yellow);
+  border-color: var(--yellow);
+  background: rgba(232, 240, 0, 0.12);
+}
+
+.sidebarReminderBtn:focus-visible {
+  outline: var(--border-lg) solid var(--cyan);
+  outline-offset: var(--space-0-5);
 }
 
 .sidebarRemoveBtn {
@@ -825,6 +862,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   min-height: 30px;
   padding: 5px 9px;
   border: 0;
@@ -839,10 +877,21 @@
     color var(--transition-hover-out-fast);
 }
 
-.statusDropdownItem:hover,
+.statusDropdownTooltip,
+.statusDropdownTooltip > div {
+  display: flex;
+  width: 100%;
+}
+
+.statusDropdownItem:hover:not([aria-disabled='true']),
 .statusDropdownItemActive {
   background: var(--surface-hover, rgba(232, 240, 0, 0.055));
   color: var(--yellow);
+}
+
+.statusDropdownItemDisabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .statusOptionDot {
@@ -966,6 +1015,36 @@
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
+}
+
+.mgmtActionBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid var(--border-base);
+  border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--cyan);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--transition-hover-out-fast),
+    border-color var(--transition-hover-out-fast);
+}
+
+.mgmtActionBtn:hover {
+  background: rgba(0, 229, 240, 0.12);
+  border-color: var(--cyan);
+  transition-duration: var(--dur-instant);
+}
+
+.mgmtActionBtn:focus-visible {
+  outline: var(--border-lg) solid var(--cyan);
+  outline-offset: 2px;
 }
 
 @container (max-width: 820px) {
@@ -1135,6 +1214,135 @@
 
 .informationTitle {
   margin: 0 0 14px;
+}
+
+.episodesHeaderRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  min-height: 38px;
+  box-sizing: border-box;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--border-base);
+}
+
+.episodesHeaderLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  min-width: 0;
+}
+
+.episodesHeaderRow .episodesTitle {
+  padding-bottom: 0;
+  border-bottom: 0;
+  line-height: 28px;
+}
+
+.episodesHeaderRow .episodesTitle::after {
+  bottom: -10px;
+}
+
+.episodesHeaderActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.batchSelectToggleBtn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color var(--transition-hover-out-fast),
+    background-color var(--transition-hover-out-fast),
+    color var(--transition-hover-out-fast);
+}
+
+.batchSelectToggleBtn:hover {
+  border-color: var(--cyan);
+  color: var(--cyan);
+  transition-duration: var(--dur-instant);
+}
+
+.batchSelectToggleBtn[aria-pressed='true'] {
+  background: rgba(0, 229, 240, 0.14);
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+.batchSelectToggleBtn:focus-visible,
+.batchActionBtn:focus-visible {
+  outline: var(--border-lg) solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.batchSelectedCount {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--cyan-dim);
+  background: rgba(0, 229, 240, 0.1);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+}
+
+.batchActionBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-dark);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    border-color var(--transition-hover-out-fast),
+    background-color var(--transition-hover-out-fast),
+    color var(--transition-hover-out-fast);
+}
+
+.batchActionBtn:hover:not(:disabled) {
+  border-color: var(--cyan);
+  color: var(--cyan);
+  transition-duration: var(--dur-instant);
+}
+
+.batchActionBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.batchActionBtnDanger {
+  color: var(--pink);
+  border-color: var(--pink-dim);
+}
+
+.batchActionBtnDanger:hover:not(:disabled) {
+  border-color: var(--pink);
+  background: rgba(255, 64, 129, 0.12);
+  color: var(--pink);
 }
 
 .progressBar {
@@ -1596,6 +1804,47 @@
   background: var(--white-005);
   border: 1px solid var(--border-base);
   pointer-events: none;
+}
+
+.relatedMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.relatedLibraryBadge {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  line-height: 1.2;
+  color: var(--cyan);
+  background: var(--cyan-010);
+  border: 1px solid var(--cyan-dim);
+}
+
+.relatedLibraryBadge[data-status='WATCHING'] {
+  color: var(--yellow);
+  background: var(--yellow-010);
+  border-color: var(--yellow-dim);
+}
+
+.relatedLibraryBadge[data-status='COMPLETED'] {
+  color: var(--green);
+  background: var(--green-010);
+  border-color: var(--green-dim);
+}
+
+.relatedLibraryBadge[data-status='DROPPED'] {
+  color: var(--pink);
+  background: var(--pink-010);
+  border-color: var(--pink-dim);
 }
 
 .relatedTag[data-rel='Principal'] {

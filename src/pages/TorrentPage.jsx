@@ -18,7 +18,7 @@ import {
 } from '../utils/torrentConfig';
 import { normalizeUiLanguage } from '../i18n';
 import { deriveTorrentLinkFields, applyTorrentLinkFields } from '../utils/torrentLinking';
-import { fetchNyaaFeed, getCachedNyaaFeed } from '../services/nyaa';
+import { fetchNyaaFeed, formatNyaaError, getCachedNyaaFeed } from '../services/nyaa';
 import FansubOnboardingModal from '../components/ui/FansubOnboardingModal';
 import HudHeader from '../components/ui/HudHeader';
 import { SyncStatusBadge } from '../components/ui/SyncStatusBadge';
@@ -30,6 +30,7 @@ import { formatTime24h } from '../utils/dateFormat';
 import styles from './TorrentPage.module.css';
 
 const QBITTORRENT_DOWNLOAD_URL = 'https://www.qbittorrent.org/download';
+const RESOLUTION_PATTERN = /\b(?:2160p|1080p|720p|480p|360p)\b/i;
 
 function TorrentPage() {
   const { t, i18n } = useTranslation();
@@ -95,7 +96,7 @@ function TorrentPage() {
       const baseQuery = episode
         ? `${location.state.animeTitle} ${episode}`
         : location.state.animeTitle;
-      return baseQuery.toLowerCase().includes(preferredRes.toLowerCase())
+      return !preferredRes || RESOLUTION_PATTERN.test(baseQuery)
         ? baseQuery
         : `${baseQuery} ${preferredRes}`;
     }
@@ -118,7 +119,7 @@ function TorrentPage() {
 
   const stripResolution = useCallback((query) => {
     return query
-      .replace(/\b(?:2160p|1080p|720p|480p|360p)\b/gi, '')
+      .replace(new RegExp(RESOLUTION_PATTERN.source, 'gi'), '')
       .replace(/\s+/g, ' ')
       .trim();
   }, []);
@@ -153,7 +154,7 @@ function TorrentPage() {
       } catch (fetchError) {
         if (requestId !== requestIdRef.current) return;
         console.error('[TorrentPage] Fetch error:', fetchError);
-        setError(typeof fetchError === 'string' ? fetchError : t('pages.torrents.nyaaError'));
+        setError(formatNyaaError(fetchError));
         setItems([]);
       } finally {
         // Misma guarda que en try/catch pero sin `return` en finally:
@@ -163,7 +164,7 @@ function TorrentPage() {
         }
       }
     },
-    [ingestTorrentItems, langMode, principalFansub, storeData.settings, t],
+    [ingestTorrentItems, langMode, principalFansub, storeData.settings],
   );
 
   const buildFullQuery = useCallback(() => {
@@ -172,8 +173,14 @@ function TorrentPage() {
     if (langMode === 'es' && spanishSuffix && activeTab === 'general') {
       return `${baseQuery} ${spanishSuffix}`.trim();
     }
-    // En modo inglés en la pestaña principal, añade la resolución cuando hay consulta manual
-    if (langMode === 'en' && activeTab === principalFansub && baseQuery) {
+    // En modo inglés en la pestaña principal, añade la resolución cuando hay consulta manual sin resolución previa
+    if (
+      langMode === 'en' &&
+      activeTab === principalFansub &&
+      baseQuery &&
+      preferredRes &&
+      !RESOLUTION_PATTERN.test(baseQuery)
+    ) {
       return `${baseQuery} ${preferredRes}`.trim();
     }
     return baseQuery;

@@ -571,6 +571,24 @@ export function findAnimeFolderCandidates(anime, localFiles, options = {}) {
     });
 }
 
+export async function openLibraryFolder(folderPath, basePath) {
+  if (!folderPath || !basePath) {
+    return { ok: false, error: i18n.t("errors.fileSystem.invalidFolderPath") };
+  }
+
+  if (!isPathWithinBase(folderPath, basePath)) {
+    return { ok: false, error: i18n.t("errors.fileSystem.pathOutsideLibrary") };
+  }
+
+  try {
+    await invoke("open_library_folder", { path: folderPath });
+    return { ok: true };
+  } catch (error) {
+    console.error("[FS] Error al abrir carpeta en el explorador:", error);
+    return { ok: false, error: typeof error === "string" ? error : error?.message || String(error) };
+  }
+}
+
 export async function deleteFolderFromDisk(folderPath, basePath, options = {}) {
   if (!folderPath) return false;
   const toTrash = options?.toTrash ?? true;
@@ -616,6 +634,7 @@ export async function deleteFolderFromDisk(folderPath, basePath, options = {}) {
 export async function deleteEmptyFolder(folderPath, basePath, options = {}) {
   if (!folderPath || !basePath) return { ok: false, error: i18n.t("errors.fileSystem.invalidFolderPath") };
   const toTrash = options?.toTrash ?? true;
+  const allowSubtitleResiduals = options?.allowSubtitleResiduals ?? false;
 
   if (!isPathWithinBase(folderPath, basePath)) {
     return { ok: false, error: i18n.t("errors.fileSystem.pathOutsideLibrary") };
@@ -628,11 +647,15 @@ export async function deleteEmptyFolder(folderPath, basePath, options = {}) {
   }
 
   try {
-    await invoke("secure_delete_path", { path: folderPath, recursive: false, toTrash });
+    await invoke("secure_delete_path", { path: folderPath, recursive: false, toTrash, allowSubtitleResiduals });
     return { ok: true };
   } catch (error) {
+    const message = String(error);
+    if (message.includes("FOLDER_NOT_EMPTY_OTHER_FILES")) {
+      return { ok: false, code: "FOLDER_HAS_OTHER_FILES", error: message };
+    }
     console.info("[FS] No se borro la subcarpeta (puede contener otros archivos):", error);
-    return { ok: false, error: String(error) };
+    return { ok: false, error: message };
   }
 }
 

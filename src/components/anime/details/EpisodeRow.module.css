@@ -20,6 +20,40 @@
     box-shadow var(--transition-hover-out);
 }
 
+.row[data-selection-mode='true'] {
+  grid-template-columns: auto var(--episode-control-size) minmax(0, 1fr) auto auto;
+  cursor: pointer;
+}
+
+.selectCheckbox {
+  width: 20px;
+  height: 20px;
+  margin-left: 4px;
+  padding: 0;
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-xs);
+  background: var(--bg-dark);
+  color: var(--text-inverse);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--transition-hover-out-fast),
+    border-color var(--transition-hover-out-fast);
+}
+
+.selectCheckbox:hover {
+  border-color: var(--cyan);
+}
+
+.selectCheckbox[data-checked='true'] {
+  background: var(--cyan);
+  border-color: var(--cyan);
+  color: var(--text-inverse);
+}
+
 .row[data-state='tagNotAired'] {
   border-style: dashed;
 }
@@ -299,13 +333,151 @@
     padding-inline: var(--space-1);
   }
 }
+.rowWrapper {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.copiesBadgeBtn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  flex-shrink: 0;
+  padding: 2px var(--space-2);
+  border: var(--border-sm) solid var(--cyan-dim);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--cyan) 10%, transparent);
+  color: var(--cyan);
+  font-family: var(--font-heading);
+  font-size: 10px;
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-normal);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-hover-out-fast),
+    border-color var(--transition-hover-out-fast),
+    color var(--transition-hover-out-fast);
+}
+.copiesBadgeBtn:hover,
+.copiesBadgeBtn[aria-expanded='true'] {
+  background: var(--cyan);
+  border-color: var(--cyan);
+  color: var(--text-inverse);
+  transition-duration: var(--dur-instant);
+}
+.copiesBadgeBtn:focus-visible,
+.copyActionBtn:focus-visible,
+.copyName:focus-visible {
+  outline: var(--border-lg) solid var(--cyan);
+  outline-offset: var(--space-1);
+}
+.copiesPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-left: calc(var(--episode-control-size, 28px) + var(--space-2));
+  padding: var(--space-1-5, 6px) var(--space-2);
+  border: var(--border-sm) solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-dark) 72%, transparent);
+}
+.copyItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+}
+.copyItem[data-active='true'] {
+  background: color-mix(in srgb, var(--yellow) 10%, transparent);
+}
+.copyNameTooltip {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.copyNameTooltip > div {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.copyName {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs, 12px);
+  line-height: var(--leading-normal);
+}
+.copyItem[data-active='true'] .copyName {
+  color: var(--text-primary);
+}
+.copyActiveTag {
+  flex-shrink: 0;
+  padding: 1px var(--space-1-5, 6px);
+  border: var(--border-sm) solid var(--yellow-dim);
+  border-radius: var(--radius-full);
+  color: var(--yellow);
+  font-family: var(--font-heading);
+  font-size: 10px;
+  font-weight: var(--weight-bold);
+}
+.copyActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+.copyActionBtn {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: var(--border-sm) solid var(--border-strong);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-hover-out-fast),
+    border-color var(--transition-hover-out-fast),
+    color var(--transition-hover-out-fast);
+}
+.copyActionBtn:hover {
+  transition-duration: var(--dur-instant);
+}
+.copyActionBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.copyPlayBtn:hover:not(:disabled) {
+  background: var(--yellow);
+  border-color: var(--yellow);
+  color: var(--text-inverse);
+}
+.copyDeleteBtn {
+  border-color: var(--red-dim);
+  color: var(--red);
+}
+.copyDeleteBtn:hover {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--text-inverse);
+}
 @media (prefers-reduced-motion: reduce) {
   .row,
   .number,
   .numberText,
   .playCue,
   .action,
-  .ratingButton {
+  .ratingButton,
+  .copiesBadgeBtn,
+  .copyActionBtn {
     transition: none;
   }
   .equalizer span,

@@ -52,6 +52,7 @@ fn replace_file(source: &Path, target: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{
         MoveFileExW, ReplaceFileW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        REPLACEFILE_IGNORE_ACL_ERRORS, REPLACEFILE_IGNORE_MERGE_ERRORS,
     };
     let wide = |path: &Path| {
         path.as_os_str()
@@ -67,7 +68,7 @@ fn replace_file(source: &Path, target: &Path) -> io::Result<()> {
                 target_wide.as_ptr(),
                 source.as_ptr(),
                 std::ptr::null(),
-                0,
+                REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS,
                 std::ptr::null(),
                 std::ptr::null(),
             )

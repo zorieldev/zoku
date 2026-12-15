@@ -1,4 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
+import i18n from "../i18n";
+
+export function formatNyaaError(error) {
+  const message = typeof error === "string" ? error : error?.message || "";
+  if (message.includes("NYAA_BLOCKED_OR_HTML")) {
+    return i18n.t("pages.torrents.nyaaBlockedError");
+  }
+  if (message.includes("NYAA_INVALID_RSS")) {
+    return i18n.t("pages.torrents.nyaaInvalidRssError");
+  }
+  return message || i18n.t("pages.torrents.nyaaError");
+}
 
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
 const cache = new Map();

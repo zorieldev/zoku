@@ -18,6 +18,7 @@ import {
   selectPlayerExecutable,
 } from "../../services/fileSystem";
 import { detectInstalledPlayers } from "../../services/playerDiscovery";
+import { formatDisplayPath } from "../../utils/backupConfig";
 import {
   buildCustomFansubMeta,
   buildPersistedFansubConfig,
@@ -90,7 +91,7 @@ function validateWizardCriteria(criteria, mode) {
 }
 
 function cleanDisplayPath(rawPath) {
-  return String(rawPath || "").replace(/^\\\\\?\\/, "");
+  return formatDisplayPath(rawPath);
 }
 
 export function WelcomeSetupModal() {

@@ -8,7 +8,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, State};
 
-const DOCUMENT_FILE: &str = "recent-activity.json";
+pub(crate) const DOCUMENT_FILE: &str = "recent-activity.json";
 const DOCUMENT_VERSION: u32 = 1;
 const MAX_DOCUMENT_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_ENTRIES: usize = 50;
@@ -262,7 +262,7 @@ impl RecentActivityState {
         Self::default()
     }
 
-    fn io_lock(&self) -> Arc<Mutex<()>> {
+    pub(crate) fn io_lock(&self) -> Arc<Mutex<()>> {
         Arc::clone(&self.io_lock)
     }
 }
@@ -344,6 +344,19 @@ fn preserve_corrupt_copy(path: &Path) -> Result<PathBuf, ActivityError> {
 }
 
 pub(crate) fn read_document_at(dir: &Path) -> Result<RecentActivityDocument, ActivityError> {
+    read_document_at_impl(dir, true)
+}
+
+pub(crate) fn read_document_readonly_at(
+    dir: &Path,
+) -> Result<RecentActivityDocument, ActivityError> {
+    read_document_at_impl(dir, false)
+}
+
+fn read_document_at_impl(
+    dir: &Path,
+    preserve_corrupt: bool,
+) -> Result<RecentActivityDocument, ActivityError> {
     let path = document_path(dir);
 
     let metadata = match fs::metadata(&path) {
@@ -395,7 +408,9 @@ pub(crate) fn read_document_at(dir: &Path) -> Result<RecentActivityDocument, Act
         Ok(document) => document,
         Err(error) if error.code == "version" => return Err(error),
         Err(error) => {
-            preserve_corrupt_copy(&path)?;
+            if preserve_corrupt {
+                preserve_corrupt_copy(&path)?;
+            }
             return Err(ActivityError::corrupt(error.message));
         }
     };
@@ -404,7 +419,9 @@ pub(crate) fn read_document_at(dir: &Path) -> Result<RecentActivityDocument, Act
         Ok(()) => Ok(document),
         Err(error) if error.code == "version" => Err(error),
         Err(error) => {
-            preserve_corrupt_copy(&path)?;
+            if preserve_corrupt {
+                preserve_corrupt_copy(&path)?;
+            }
             Err(ActivityError::corrupt(format!(
                 "El archivo de actividad reciente no es valido: {}",
                 error.message

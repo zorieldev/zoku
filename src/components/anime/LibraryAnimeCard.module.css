@@ -266,6 +266,10 @@
   transition-delay: 50ms;
 }
 
+.optionsMenu[data-open="true"] .actionButton:nth-last-child(4) {
+  transition-delay: 75ms;
+}
+
 .optionsMenu[data-open="true"] .actionButton:hover,
 .optionsMenu[data-open="true"] .actionButton:focus-visible {
   transition-delay: 0ms;
@@ -409,7 +413,31 @@
   transform: scale(1.08);
 }
 
+.playAction {
+  color: var(--green);
+  border-color: var(--green-dim);
+}
+
+.playAction:hover,
+.playAction:focus-visible {
+  background: color-mix(in srgb, color-mix(in srgb, var(--bg-dark) 82%, var(--green)) 92%, transparent);
+  border-color: var(--green);
+  box-shadow: 0 0 6px var(--green-dim);
+  color: var(--green);
+}
+
+.playAction:hover svg,
+.playAction:focus-visible svg {
+  color: var(--green);
+}
+
+.playAction[data-tooltip]::after {
+  border-color: var(--green-dim);
+  color: var(--green);
+}
+
 .cardFooter {
+  flex: 1;
   padding: var(--space-2) var(--space-3);
   display: flex;
   flex-direction: column;
@@ -417,7 +445,7 @@
   background: var(--bg-card);
   border-top: var(--border-sm) solid var(--border-subtle);
   min-height: 52px;
-  justify-content: space-between;
+  justify-content: flex-start;
 }
 
 .cardTitle {
@@ -439,9 +467,12 @@
 }
 
 .cardMetaRow {
+  margin-top: auto;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1-5, 6px);
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--text-dim);
@@ -471,6 +502,10 @@
   color: var(--text-dim);
   font-size: var(--text-xs);
   letter-spacing: 0.3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .typeText {
@@ -479,6 +514,63 @@
   color: var(--text-dim);
   text-transform: uppercase;
   letter-spacing: 0.4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.progressCountText {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.progressBar {
+  width: 100%;
+  height: 4px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: none;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  background: var(--border-subtle);
+  display: block;
+  margin-top: 2px;
+}
+
+.progressBar::-webkit-progress-bar {
+  background: var(--border-subtle);
+  border-radius: var(--radius-full);
+}
+
+.progressBar::-webkit-progress-value {
+  background: var(--cyan);
+  border-radius: var(--radius-full);
+}
+
+.progressBar[data-status="WATCHING"]::-webkit-progress-value {
+  background: var(--yellow);
+}
+
+.progressBar[data-status="COMPLETED"]::-webkit-progress-value {
+  background: var(--green);
+}
+
+.progressBar[data-status="DROPPED"]::-webkit-progress-value {
+  background: var(--pink);
+}
+
+.listProgressGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.listProgressGroup .progressBar {
+  width: 72px;
+  margin-top: 0;
 }
 
 .listCard {
@@ -488,7 +580,7 @@
   align-items: stretch;
   gap: var(--space-3);
   padding: 0 var(--space-3) 0 0;
-  overflow: hidden;
+  overflow: visible;
   background: var(--bg-card);
   border: var(--border-sm) solid var(--border-base);
   border-radius: var(--radius-md);
@@ -497,14 +589,17 @@
   user-select: none;
   -webkit-user-select: none;
   min-height: 48px;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 48px;
   animation: cardIn var(--dur-ghost) var(--ease-out) backwards;
   animation-delay: 0.24s;
   transition:
     background-color var(--hud-hover-out) var(--ease-out),
     border-color var(--hud-hover-out) var(--ease-out),
     box-shadow var(--hud-hover-out) var(--ease-out);
+}
+
+.listCard:hover,
+.listCard:focus-within {
+  z-index: 3;
 }
 
 .listCard:hover {
@@ -543,7 +638,7 @@
   width: 100%;
   height: 100%;
   min-height: 48px;
-  border-radius: 0;
+  border-radius: calc(var(--radius-md) - 1px) 0 0 calc(var(--radius-md) - 1px);
   overflow: hidden;
   background: var(--bg-dark);
   border: none;
@@ -698,6 +793,19 @@
 
 .listActions .optionsMenu[data-open="true"] .actionButton {
   transform: translateX(0) scale(1);
+}
+
+.listActions .actionButton[data-tooltip]::after {
+  right: auto;
+  left: 50%;
+  top: auto;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%) translateY(4px);
+}
+
+.listActions .actionButton[data-tooltip]:hover::after,
+.listActions .actionButton[data-tooltip]:focus-visible::after {
+  transform: translateX(-50%) translateY(0);
 }
 
 @media (max-width: 600px) {

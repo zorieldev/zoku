@@ -1,5 +1,5 @@
 import { calculateUserStatus } from "./animeStatus";
-import { getMaxAllowedEpisode, getReleasedEpisodeCount } from "./airingStatus";
+import { getMaxAllowedEpisode, getReleasedEpisodeCount, isAnimeActivelyAiring } from "./airingStatus";
 import { transitionCompletionCleanup } from "./completionCleanup";
 
 function buildWatchHistory(history, episodeNumber, markWatched, watchedAt, metadata = {}) {
@@ -274,6 +274,10 @@ export function setAnimeUserStatus(
   { watchedAt = new Date().toISOString(), source = "manual", trackCompletion = true } = {}
 ) {
   if (!anime || !newStatus) return anime;
+
+  if (newStatus === "COMPLETED" && isAnimeActivelyAiring(anime)) {
+    return anime;
+  }
 
   if (newStatus === "COMPLETED") {
     const marked = markAllAnimeEpisodesWatched(anime, { watchedAt, source, trackCompletion: false });

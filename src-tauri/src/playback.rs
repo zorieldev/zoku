@@ -1129,19 +1129,41 @@ pub async fn launch_configured_player(
 }
 
 #[cfg(windows)]
-fn terminate_process_id(pid: u32) -> bool {
-    let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+fn close_fallback_process_gracefully(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{WaitForSingleObject, PROCESS_SYNCHRONIZE};
+
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pid) };
     if handle.is_null() {
+        let probe = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if probe.is_null() {
+            return true;
+        }
+        unsafe { CloseHandle(probe) };
         return false;
     }
 
-    let terminated = unsafe { TerminateProcess(handle, 0) } != 0;
+    let closed = (|| {
+        if unsafe { WaitForSingleObject(handle, 0) } == WAIT_OBJECT_0 {
+            return true;
+        }
+        if crate::player_tracking::post_wm_close_to_pid(pid)
+            && unsafe { WaitForSingleObject(handle, 1500) } != WAIT_TIMEOUT
+        {
+            return true;
+        }
+        if unsafe { TerminateProcess(handle, 0) } != 0 {
+            return true;
+        }
+        (unsafe { WaitForSingleObject(handle, 0) }) == WAIT_OBJECT_0
+    })();
+
     unsafe { CloseHandle(handle) };
-    terminated
+    closed
 }
 
 #[cfg(not(windows))]
-fn terminate_process_id(_pid: u32) -> bool {
+fn close_fallback_process_gracefully(_pid: u32) -> bool {
     false
 }
 
@@ -1194,7 +1216,10 @@ pub async fn close_configured_player(
         else { return Err("El proceso seleccionado ya no tiene abierto el archivo activo.".into()); }
     } else if target_pids.len() == 1 { target_pids[0] }
         else { return Err("Hay varias instancias del reproductor; no se pudo identificar la activa.".into()); };
-    if !terminate_process_id(target_pid) {
+    let closed = tokio::task::spawn_blocking(move || close_fallback_process_gracefully(target_pid))
+        .await
+        .map_err(|error| format!("No se pudo cerrar el reproductor activo: {error}"))?;
+    if !closed {
         return Err("No se pudo cerrar el reproductor activo.".into());
     }
 

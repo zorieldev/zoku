@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatLastUpdated } from '../../../utils/dateFormat';
+import { calculateUserStatus } from '../../../utils/animeStatus';
+import { isAnimeActivelyAiring } from '../../../utils/airingStatus';
 import { getDetectedFansubs } from '../../../utils/fileParsing';
 import { normalizeFolderIdentity } from '../../../utils/folderIdentity';
 import styles from '../../../pages/AnimeDetails.module.css';
 import Tooltip from '../../ui/Tooltip';
 import {
+  BellIcon,
   FolderIcon,
   LinkIcon,
   TrashIcon,
@@ -33,6 +36,7 @@ export function AnimeSidebar({
   canToggleAllWatched = false,
   areAllWatched = false,
   onLinkFolder,
+  onOpenFolder,
   onEditAlias,
   onManageDiskAliases,
   onUnlink,
@@ -40,6 +44,8 @@ export function AnimeSidebar({
   onDeleteFiles,
   canDeleteFiles = false,
   onChangeStatus,
+  airingReminderEnabled = false,
+  onToggleAiringReminder,
   onRefreshMetadata,
   isRefreshingMetadata = false,
   isLocal = false,
@@ -174,6 +180,9 @@ export function AnimeSidebar({
   );
   const isLinked = Boolean(persistedFolderName || hasPhysicalLinkedFolder);
 
+  const effectiveStatus = useMemo(() => calculateUserStatus(mainAnime), [mainAnime]);
+  const isAiring = useMemo(() => isAnimeActivelyAiring(mainAnime), [mainAnime]);
+
   const STATUS_OPTIONS = useMemo(
     () =>
       ['PLAN_TO_WATCH', 'WATCHING', 'PAUSED', 'COMPLETED', 'DROPPED'].map((value) => ({
@@ -184,8 +193,8 @@ export function AnimeSidebar({
   );
 
   const currentStatus = useMemo(() => {
-    return STATUS_OPTIONS.find((opt) => opt.value === mainAnime.userStatus) || STATUS_OPTIONS[0];
-  }, [mainAnime.userStatus, STATUS_OPTIONS]);
+    return STATUS_OPTIONS.find((opt) => opt.value === effectiveStatus) || STATUS_OPTIONS[0];
+  }, [effectiveStatus, STATUS_OPTIONS]);
 
   const folderDisplayName = useMemo(() => {
     if (!isLinked) return t('pages.animeDetails.sidebar.unlinked');
@@ -358,6 +367,19 @@ export function AnimeSidebar({
                     {t('pages.animeDetails.sidebar.configureTorrents')}
                   </button>
                 )}
+                {hasPhysicalLinkedFolder && onOpenFolder && (
+                  <button
+                    className={styles.dropdownMenuItem}
+                    onClick={() => {
+                      closeMenu();
+                      onOpenFolder();
+                    }}
+                    type="button"
+                  >
+                    <FolderIcon size={14} />
+                    {t('pages.animeDetails.sidebar.openFolder')}
+                  </button>
+                )}
                 {onLinkFolder && (
                   <button
                     className={styles.dropdownMenuItem}
@@ -516,30 +538,81 @@ export function AnimeSidebar({
                   role="listbox"
                   aria-label={t('pages.animeDetails.sidebar.seriesStatusLabel')}
                 >
-                  {STATUS_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      className={`${styles.statusDropdownItem} ${opt.value === mainAnime.userStatus ? styles.statusDropdownItemActive : ''}`}
-                      onClick={() => {
-                        setStatusOpen(false);
-                        statusRef.current?.querySelector('button')?.focus();
-                        onChangeStatus(opt.value);
-                      }}
-                      role="option"
-                      aria-selected={opt.value === mainAnime.userStatus}
-                      type="button"
-                    >
-                      <span
-                        className={styles.statusOptionDot}
-                        data-status={opt.value}
-                        aria-hidden="true"
-                      />
-                      <span>{opt.label}</span>
-                    </button>
-                  ))}
+                  {STATUS_OPTIONS.map((opt) => {
+                    const isCompletedLocked = opt.value === 'COMPLETED' && isAiring;
+                    const isSelected = opt.value === effectiveStatus;
+                    const optionButton = (
+                      <button
+                        key={opt.value}
+                        className={[
+                          styles.statusDropdownItem,
+                          isSelected && styles.statusDropdownItemActive,
+                          isCompletedLocked && styles.statusDropdownItemDisabled,
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                        aria-disabled={isCompletedLocked ? 'true' : undefined}
+                        onClick={() => {
+                          if (isCompletedLocked) return;
+                          setStatusOpen(false);
+                          statusRef.current?.querySelector('button')?.focus();
+                          onChangeStatus(opt.value);
+                        }}
+                        role="option"
+                        aria-selected={isSelected}
+                        type="button"
+                      >
+                        <span
+                          className={styles.statusOptionDot}
+                          data-status={opt.value}
+                          aria-hidden="true"
+                        />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+
+                    return isCompletedLocked ? (
+                      <Tooltip
+                        key={opt.value}
+                        content={t('pages.animeDetails.sidebar.completedDisabledAiring')}
+                        position="right"
+                        className={styles.statusDropdownTooltip}
+                      >
+                        {optionButton}
+                      </Tooltip>
+                    ) : (
+                      optionButton
+                    );
+                  })}
                 </div>
               )}
             </div>
+            {isAiring && onToggleAiringReminder && (
+              <Tooltip
+                content={
+                  airingReminderEnabled
+                    ? t('pages.animeDetails.sidebar.reminderDisableTooltip')
+                    : t('pages.animeDetails.sidebar.reminderEnableTooltip')
+                }
+                position="top"
+                className={styles.sidebarReminderTooltip}
+              >
+                <button
+                  type="button"
+                  className={styles.sidebarReminderBtn}
+                  data-active={airingReminderEnabled || undefined}
+                  aria-pressed={airingReminderEnabled}
+                  aria-label={
+                    airingReminderEnabled
+                      ? t('pages.animeDetails.sidebar.reminderDisableAria')
+                      : t('pages.animeDetails.sidebar.reminderEnableAria')
+                  }
+                  onClick={onToggleAiringReminder}
+                >
+                  <BellIcon size={14} />
+                </button>
+              </Tooltip>
+            )}
             <Tooltip
               content={t('pages.animeDetails.sidebar.removeFromList')}
               position="top"
@@ -623,6 +696,18 @@ export function AnimeSidebar({
                       )}
                     </span>
                   </Tooltip>
+                  {id === 'folder' && hasPhysicalLinkedFolder && onOpenFolder && (
+                    <Tooltip content={t('pages.animeDetails.sidebar.openFolderTooltip')} position="top">
+                      <button
+                        type="button"
+                        className={styles.mgmtActionBtn}
+                        onClick={onOpenFolder}
+                        aria-label={t('pages.animeDetails.sidebar.openFolder')}
+                      >
+                        <FolderIcon size={13} />
+                      </button>
+                    </Tooltip>
+                  )}
                 </dd>
               </div>
             ))}

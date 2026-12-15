@@ -945,7 +945,11 @@ function computeRatingStats(myAnimes, titleLanguage = "romaji") {
       if (!epRating) return;
       const hasComment = typeof epRating.comment === "string" && epRating.comment.trim();
       const hasCriteriaNotes = Object.values(epRating.criteria || {}).some(
-        (c) => Array.isArray(c?.notes) && c.notes.some((n) => typeof n === "string" && n.trim()),
+        (c) => Array.isArray(c?.notes) && c.notes.some((n) => (
+          typeof n === "string"
+            ? n.trim().length > 0
+            : typeof n?.text === "string" && n.text.trim().length > 0
+        )),
       );
       if (hasComment || hasCriteriaNotes) totalNotesCount += 1;
     });

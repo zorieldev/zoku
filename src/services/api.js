@@ -262,6 +262,9 @@ function mapMedia(media) {
           confirmedMalId: Number.isSafeInteger(edge.node.idMal) && edge.node.idMal > 0 ? edge.node.idMal : null,
           anilistId: edge.node.id,
           title: edge.node.title?.userPreferred || edge.node.title?.english || edge.node.title?.romaji || "Unknown Title",
+          title_english: edge.node.title?.english || null,
+          title_romaji: edge.node.title?.romaji || null,
+          title_native: edge.node.title?.native || null,
           type: edge.node.format || "TV",
           format: edge.node.format || "TV",
           status: edge.node.status || "UNKNOWN",
@@ -507,13 +510,31 @@ export async function getFullSeasonAnime(seasonParam, yearParam) {
   `;
 
   let allAnimes = [];
+  const seenIds = new Set();
   let page = 1;
   let hasNextPage = true;
 
-  while (hasNextPage && page <= 2) {
-    const result = await queryAniList(query, { page, season, seasonYear: year });
-    allAnimes = [...allAnimes, ...result.Page.media.map(mapMedia)];
-    hasNextPage = result.Page.pageInfo.hasNextPage;
+  while (hasNextPage && page <= 8) {
+    let result;
+    try {
+      result = await queryAniList(query, { page, season, seasonYear: year });
+    } catch (error) {
+      if (page > 1 && allAnimes.length > 0) {
+        console.warn(`[API] Temporada ${season} ${year} detenida en página ${page} (${allAnimes.length} series):`, error);
+        break;
+      }
+      throw error;
+    }
+
+    const mappedPage = (result?.Page?.media || []).map(mapMedia);
+    for (const item of mappedPage) {
+      const key = String(item.malId || item.anilistId || "");
+      if (key && seenIds.has(key)) continue;
+      if (key) seenIds.add(key);
+      allAnimes.push(item);
+    }
+
+    hasNextPage = Boolean(result?.Page?.pageInfo?.hasNextPage);
     page += 1;
   }
 

@@ -15,6 +15,7 @@
     },
     "store:default",
     "dialog:default",
+    "notification:default",
     "shell:allow-open",
     "shell:default",
     {

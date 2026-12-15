@@ -9,13 +9,16 @@ import {
 import { getEpisodeTorrentAvailabilityMap } from '../../../utils/torrentAvailability';
 import { normalizeEpisodeRatings } from '../../../utils/ratings';
 import { extractEpisodeNumber } from '../../../utils/fileParsing';
-import { formatTime24h } from '../../../utils/dateFormat';
+import { formatTime24h, getDateLocale } from '../../../utils/dateFormat';
 import { normalizeComparablePath } from '../../../services/fileSystem';
+import { CheckIcon, TrashIcon } from '../../icons';
+import Tooltip from '../../ui/Tooltip';
 import styles from '../../../pages/AnimeDetails.module.css';
 import { EpisodeRow } from './EpisodeRow';
 
 const EMPTY_MATCHES = [];
 const EMPTY_EPISODES = [];
+const EMPTY_FILES = [];
 const EMPTY_FILE_MAP = new Map();
 const NOOP = () => {};
 
@@ -88,11 +91,12 @@ function getAiringPresentation(anime, nowMs) {
   return { upcoming, known: released !== null, released: released ?? 0, total, next };
 }
 
-function formatLocalAiringDate(timestamp) {
+function formatLocalAiringDate(timestamp, locale) {
+  const dateLocale = getDateLocale(locale);
   const date = new Date(timestamp);
-  const day = date.toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' });
+  const day = date.toLocaleDateString(dateLocale, { weekday: 'long', day: 'numeric', month: 'long' });
   const time = formatTime24h(date);
-  return `${day.charAt(0).toLocaleUpperCase('es')}${day.slice(1)} · ${time}`;
+  return `${day.charAt(0).toLocaleUpperCase(dateLocale)}${day.slice(1)} · ${time}`;
 }
 
 function useAiringClock(enabled, active) {
@@ -142,16 +146,20 @@ export function EpisodeList({
   setTorrentModalOpen,
   canManageFiles,
   selectedEpisodes,
+  deletableEpisodeNumbers = EMPTY_EPISODES,
   onReplaceEpisodeSelection,
   onClearEpisodeSelection,
+  onBatchToggleWatched,
+  onBatchDeleteEpisodes,
   onRateEpisode,
+  onDeleteEpisodeFile,
   isActive = true,
   localFiles = null,
   folderName = '',
   handlePlayLocalFile,
   playbackDisabled = false,
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const listRef = useRef(null);
   const cardRefs = useRef(new Map());
   const selectionDragRef = useRef(null);
@@ -159,6 +167,9 @@ export function EpisodeList({
   const autoScrollFrameRef = useRef(null);
   const selectedEpisodesRef = useRef(selectedEpisodes);
   const positionedListRef = useRef(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const lastSelectedEpRef = useRef(null);
+  const displayEpisodesRef = useRef(EMPTY_EPISODES);
   const registerCard = useCallback((epNum, node) => {
     if (node) cardRefs.current.set(epNum, node);
     else cardRefs.current.delete(epNum);
@@ -203,10 +214,15 @@ export function EpisodeList({
 
   const { title, title_english, torrentAlias, torrentSearchTerm, torrentTitle, synonyms } = mainAnime || {};
   const preferredFansub = activeFansub || principalFansub;
-  const activeLocalPlaybackPath = useMemo(
-    () => playingEp?.isLocal ? normalizeComparablePath(playingEp.filePath) : '',
-    [playingEp?.isLocal, playingEp?.filePath],
+  const activePlaybackPath = useMemo(
+    () => playingEp?.filePath ? normalizeComparablePath(playingEp.filePath) : '',
+    [playingEp?.filePath],
   );
+  const activeLocalPlaybackPath = playingEp?.isLocal ? activePlaybackPath : '';
+  const currentAnimeId = String(mainAnime?.malId || mainAnime?.mal_id || '');
+  const activeTrackedEpNumber = !playingEp?.isLocal && String(playingEp?.animeId || '') === currentAnimeId
+    ? playingEp?.epNumber
+    : null;
   const torrentMatchesByEpisode = useMemo(
     () => getEpisodeTorrentAvailabilityMap({
       episodes,
@@ -229,19 +245,25 @@ export function EpisodeList({
     const candidateNumbers = new Set([...episodes, ...episodeFileMap.keys()]);
     candidateNumbers.forEach((epNum) => {
       const localFiles = episodeFileMap.get(epNum) || [];
-      const activeFile = activeLocalPlaybackPath
-        ? localFiles.find((file) => normalizeComparablePath(file.path) === activeLocalPlaybackPath)
+      const isActiveEp = Boolean(
+        activeLocalPlaybackPath ||
+        (activePlaybackPath && activeTrackedEpNumber === epNum),
+      );
+      const activeFile = isActiveEp
+        ? localFiles.find((file) => normalizeComparablePath(file.path) === activePlaybackPath)
         : null;
-      const playableFile = activeFile || localFiles.find((file) => !file.isDownloading) || null;
+      const nonDownloading = localFiles.filter((file) => !file.isDownloading);
+      const playableFile = activeFile || nonDownloading[0] || null;
       const downloadingFile = localFiles.find((file) => file.isDownloading) || null;
       statusMap.set(epNum, {
         file: playableFile || downloadingFile,
         hasFile: Boolean(playableFile),
-        hasDeletableFiles: localFiles.some((file) => !file.isDownloading),
+        hasDeletableFiles: nonDownloading.length > 0,
+        playableFiles: nonDownloading,
       });
     });
     return statusMap;
-  }, [activeLocalPlaybackPath, episodeFileMap, episodes]);
+  }, [activeLocalPlaybackPath, activePlaybackPath, activeTrackedEpNumber, episodeFileMap, episodes]);
 
   const { status: animeStatus, nextAiringEpisode, airingSchedule, totalEpisodes, episodes: declaredEpisodes, episodeList, format, type } = mainAnime || {};
   const airingAnime = useMemo(() => ({
@@ -285,21 +307,23 @@ export function EpisodeList({
   const selectableEpisodes = useMemo(
     () =>
       new Set(
-        episodes.filter((epNum) => Number.isFinite(epNum) && epNum >= 0),
+        displayEpisodes.filter((epNum) => Number.isFinite(epNum) && epNum >= 0),
       ),
-    [episodes],
+    [displayEpisodes],
   );
+  const selectableEpisodesRef = useRef(selectableEpisodes);
+  selectableEpisodesRef.current = selectableEpisodes;
 
   const replaceSelectionIfChanged = useCallback(
     (nextEpisodes) => {
       const next = buildSortedUniqueNumbers(nextEpisodes).filter((epNum) =>
-        selectableEpisodes.has(epNum),
+        selectableEpisodesRef.current.has(epNum),
       );
       if (areNumberArraysEqual(next, selectedEpisodesRef.current)) return;
       selectedEpisodesRef.current = next;
       onReplaceEpisodeSelection(next);
     },
-    [onReplaceEpisodeSelection, selectableEpisodes],
+    [onReplaceEpisodeSelection],
   );
 
   const stopAutoScroll = useCallback(() => {
@@ -313,9 +337,10 @@ export function EpisodeList({
       const state = selectionDragRef.current;
       if (!state) return;
 
+      const orderedEpisodes = displayEpisodesRef.current;
       let targetEp = state.lastTargetEp;
-      for (const epNum of episodes) {
-        if (!selectableEpisodes.has(epNum)) continue;
+      for (const epNum of orderedEpisodes) {
+        if (!selectableEpisodesRef.current.has(epNum)) continue;
         const card = cardRefs.current.get(epNum);
         if (!card) continue;
         const rect = card.getBoundingClientRect();
@@ -326,15 +351,15 @@ export function EpisodeList({
       }
 
       state.lastTargetEp = targetEp;
-      const startIndex = episodes.indexOf(state.startEp);
-      const endIndex = episodes.indexOf(targetEp);
+      const startIndex = orderedEpisodes.indexOf(state.startEp);
+      const endIndex = orderedEpisodes.indexOf(targetEp);
       if (startIndex < 0 || endIndex < 0) return;
 
       const minIndex = Math.min(startIndex, endIndex);
       const maxIndex = Math.max(startIndex, endIndex);
-      const rangeEpisodes = episodes
+      const rangeEpisodes = orderedEpisodes
         .slice(minIndex, maxIndex + 1)
-        .filter((epNum) => selectableEpisodes.has(epNum));
+        .filter((epNum) => selectableEpisodesRef.current.has(epNum));
 
       replaceSelectionIfChanged(
         state.shouldSelect
@@ -342,7 +367,7 @@ export function EpisodeList({
           : state.baseSelection.filter((epNum) => !rangeEpisodes.includes(epNum)),
       );
     },
-    [episodes, replaceSelectionIfChanged, selectableEpisodes],
+    [replaceSelectionIfChanged],
   );
 
   const runAutoScroll = useCallback(
@@ -404,10 +429,17 @@ export function EpisodeList({
       event.currentTarget.releasePointerCapture?.(event.pointerId);
       stopAutoScroll();
       selectionDragRef.current = null;
-      const nextSelection =
-        selectedEpisodesRef.current.length > 0 ? selectedEpisodesRef.current : [state.startEp];
       event.preventDefault();
       event.stopPropagation();
+      if (state.isSelectionModeMenu) {
+        const targetEpisodes = selectedEpisodesRef.current.includes(state.startEp)
+          ? selectedEpisodesRef.current
+          : [state.startEp];
+        handleContextMenu(event, targetEpisodes, { preserveSelection: true });
+        return;
+      }
+      const nextSelection =
+        selectedEpisodesRef.current.length > 0 ? selectedEpisodesRef.current : [state.startEp];
       handleContextMenu(event, nextSelection);
     },
     [handleContextMenu, stopAutoScroll],
@@ -418,6 +450,9 @@ export function EpisodeList({
       if (event.pointerType !== 'mouse') return;
 
       if (event.button === LEFT_MOUSE_BUTTON) {
+        if (selectionMode) {
+          return;
+        }
         if (selectedEpisodesRef.current.length > 0) {
           suppressLeftClickRef.current = true;
           selectedEpisodesRef.current = [];
@@ -431,11 +466,21 @@ export function EpisodeList({
       if (event.button !== RIGHT_MOUSE_BUTTON) return;
       if (event.target instanceof Element && event.target.closest('button')) return;
 
-      if (!canManageFiles || !selectableEpisodes.has(epNum)) return;
+      if (!canManageFiles || !selectableEpisodesRef.current.has(epNum)) return;
 
       event.preventDefault();
       event.stopPropagation();
       event.currentTarget.setPointerCapture?.(event.pointerId);
+
+      if (selectionMode) {
+        selectionDragRef.current = {
+          pointerId: event.pointerId,
+          captureNode: event.currentTarget,
+          startEp: epNum,
+          isSelectionModeMenu: true,
+        };
+        return;
+      }
 
       const baseSelection = [];
       replaceSelectionIfChanged([epNum]);
@@ -457,7 +502,7 @@ export function EpisodeList({
       canManageFiles,
       onClearEpisodeSelection,
       replaceSelectionIfChanged,
-      selectableEpisodes,
+      selectionMode,
     ],
   );
 
@@ -465,6 +510,7 @@ export function EpisodeList({
     (event) => {
       const state = selectionDragRef.current;
       if (!state || state.pointerId !== event.pointerId) return;
+      if (state.isSelectionModeMenu) return;
       if ((event.buttons & RIGHT_MOUSE_BUTTON_MASK) !== RIGHT_MOUSE_BUTTON_MASK) {
         finishSelectionDrag(event);
         return;
@@ -522,10 +568,10 @@ export function EpisodeList({
         return first.episodeNumber !== null ? -1 : 1;
       }
       return String(first.file?.name || first.file?.path || '').localeCompare(
-        String(second.file?.name || second.file?.path || ''), 'es', { numeric: true, sensitivity: 'base' },
+        String(second.file?.name || second.file?.path || ''), getDateLocale(i18n.language), { numeric: true, sensitivity: 'base' },
       ) || first.index - second.index;
     });
-  }, [localFiles, folderName]);
+  }, [localFiles, folderName, i18n.language]);
   const renderEntries = useMemo(() => localFiles !== null
     ? localEntries.map(({ file, index, episodeNumber }) => ({
         key: `${file?.path || file?.name || 'archivo'}-${index}`,
@@ -550,6 +596,80 @@ export function EpisodeList({
     return cancelDrag;
   }, [isActive, mainAnime?.malId, mainAnime?.mal_id, stopAutoScroll]);
 
+  useEffect(() => {
+    if (selectedEpisodes.length === 0) {
+      lastSelectedEpRef.current = null;
+    }
+  }, [selectedEpisodes.length]);
+
+  useEffect(() => {
+    setSelectionMode(false);
+    lastSelectedEpRef.current = null;
+  }, [mainAnime?.malId, mainAnime?.mal_id, canManageFiles]);
+
+  useEffect(() => {
+    if (!selectionMode) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
+        setSelectionMode(false);
+        lastSelectedEpRef.current = null;
+        onClearEpisodeSelection();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [selectionMode, onClearEpisodeSelection]);
+
+  displayEpisodesRef.current = displayEpisodes;
+
+  const handleToggleEpisodeSelect = useCallback(
+    (epNum, shiftKey = false) => {
+      const selectableSet = selectableEpisodesRef.current;
+      if (!canManageFiles || !selectableSet.has(epNum)) return;
+      const current = selectedEpisodesRef.current;
+      const currentDisplay = displayEpisodesRef.current;
+
+      if (shiftKey && lastSelectedEpRef.current !== null && selectableSet.has(lastSelectedEpRef.current)) {
+        const startIdx = currentDisplay.indexOf(lastSelectedEpRef.current);
+        const endIdx = currentDisplay.indexOf(epNum);
+        if (startIdx >= 0 && endIdx >= 0) {
+          const minIdx = Math.min(startIdx, endIdx);
+          const maxIdx = Math.max(startIdx, endIdx);
+          const range = currentDisplay
+            .slice(minIdx, maxIdx + 1)
+            .filter((item) => selectableSet.has(item));
+          replaceSelectionIfChanged([...current, ...range]);
+          lastSelectedEpRef.current = epNum;
+          return;
+        }
+      }
+
+      const next = current.includes(epNum)
+        ? current.filter((item) => item !== epNum)
+        : [...current, epNum];
+      replaceSelectionIfChanged(next);
+      lastSelectedEpRef.current = epNum;
+    },
+    [canManageFiles, replaceSelectionIfChanged],
+  );
+
+  const canShowBatchToggle = localFiles === null && Boolean(canManageFiles) && displayEpisodes.length > 0;
+  const selectableDisplayEpisodes = useMemo(
+    () => displayEpisodes.filter((epNum) => selectableEpisodes.has(epNum)),
+    [displayEpisodes, selectableEpisodes],
+  );
+  const watchedEpisodesList = Array.isArray(mainAnime?.watchedEpisodes) ? mainAnime.watchedEpisodes : EMPTY_EPISODES;
+  const allSelectedWatched =
+    selectedEpisodes.length > 0 &&
+    selectedEpisodes.every((epNum) => watchedEpisodesList.includes(epNum));
+  const batchMarkWatched = !allSelectedWatched;
+  const deletableSet = useMemo(() => new Set(deletableEpisodeNumbers), [deletableEpisodeNumbers]);
+  const hasDeletableSelected = selectedEpisodes.some((epNum) => deletableSet.has(epNum));
+  const allDisplaySelected =
+    selectableDisplayEpisodes.length > 0 &&
+    selectableDisplayEpisodes.every((epNum) => selectedEpisodeSet.has(epNum));
+
   const openTorrents = useCallback((matches, epNum = null) => {
     setTorrentModalItems(matches);
     setTorrentModalEpisode?.(epNum);
@@ -557,8 +677,99 @@ export function EpisodeList({
   }, [setTorrentModalEpisode, setTorrentModalItems, setTorrentModalOpen]);
 
   return (
-    <section className={styles.episodesSection}>
-      <h2 className={styles.episodesTitle}>{t('pages.animeDetails.episodes.title')}</h2>
+    <section
+      className={styles.episodesSection}
+      data-selection-mode-zone={selectionMode ? 'true' : undefined}
+    >
+      <div className={styles.episodesHeaderRow}>
+        <div className={styles.episodesHeaderLeft}>
+          <h2 className={styles.episodesTitle}>{t('pages.animeDetails.episodes.title')}</h2>
+          {canShowBatchToggle && selectionMode && (
+            <span className={styles.batchSelectedCount}>
+              {t('pages.animeDetails.episodes.selectedCount', { count: selectedEpisodes.length })}
+            </span>
+          )}
+        </div>
+        {canShowBatchToggle && (
+          <div
+            className={styles.episodesHeaderActions}
+            role={selectionMode ? 'region' : undefined}
+            aria-label={selectionMode ? t('pages.animeDetails.episodes.selectBtn') : undefined}
+          >
+            {selectionMode && (
+              <>
+                <button
+                  type="button"
+                  className={styles.batchActionBtn}
+                  onClick={() => {
+                    if (allDisplaySelected) {
+                      lastSelectedEpRef.current = null;
+                      onClearEpisodeSelection();
+                    } else {
+                      replaceSelectionIfChanged(selectableDisplayEpisodes);
+                    }
+                  }}
+                >
+                  {allDisplaySelected
+                    ? t('pages.animeDetails.episodes.clearSelection')
+                    : t('pages.animeDetails.episodes.selectAll')}
+                </button>
+                {onBatchToggleWatched && (
+                  <button
+                    type="button"
+                    className={styles.batchActionBtn}
+                    disabled={selectedEpisodes.length === 0}
+                    onClick={() => {
+                      const toggled = selectedEpisodes.filter((epNum) =>
+                        batchMarkWatched
+                          ? !watchedEpisodesList.includes(epNum)
+                          : watchedEpisodesList.includes(epNum),
+                      );
+                      lastSelectedEpRef.current = null;
+                      onBatchToggleWatched(toggled, batchMarkWatched);
+                    }}
+                  >
+                    <CheckIcon size={12} strokeWidth={2.5} />
+                    {batchMarkWatched
+                      ? t('pages.animeDetails.episodes.markWatchedBatch')
+                      : t('pages.animeDetails.episodes.markUnwatchedBatch')}
+                  </button>
+                )}
+                {onBatchDeleteEpisodes && hasDeletableSelected && (
+                  <button
+                    type="button"
+                    className={`${styles.batchActionBtn} ${styles.batchActionBtnDanger}`}
+                    onClick={() => onBatchDeleteEpisodes(selectedEpisodes.filter((epNum) => deletableSet.has(epNum)))}
+                  >
+                    <TrashIcon size={12} />
+                    {t('pages.animeDetails.episodes.deleteFilesBatch')}
+                  </button>
+                )}
+              </>
+            )}
+            <Tooltip content={t('pages.animeDetails.episodes.selectHint')} position="top" align="end">
+              <button
+                type="button"
+                className={styles.batchSelectToggleBtn}
+                aria-pressed={selectionMode}
+                onClick={() => {
+                  if (selectionMode) {
+                    setSelectionMode(false);
+                    lastSelectedEpRef.current = null;
+                    onClearEpisodeSelection();
+                  } else {
+                    setSelectionMode(true);
+                  }
+                }}
+              >
+                {selectionMode
+                  ? t('pages.animeDetails.episodes.exitSelectBtn')
+                  : t('pages.animeDetails.episodes.selectBtn')}
+              </button>
+            </Tooltip>
+          </div>
+        )}
+      </div>
       {localFiles === null && airingPresentation.upcoming && displayEpisodes.length === 0 && (
         <p className={styles.episodesEmptyState}>
           {airingPresentation.known && airingPresentation.released === 0
@@ -571,7 +782,7 @@ export function EpisodeList({
           <EpisodeRow
             key={`upcoming-${nextEpisodeRow.episode}`}
             epNum={nextEpisodeRow.episode}
-            contextLabel={formatLocalAiringDate(nextEpisodeRow.airedAt)}
+            contextLabel={formatLocalAiringDate(nextEpisodeRow.airedAt, i18n.language)}
             isInformational
             statusLabel={t('pages.animeDetails.episodes.upcomingBadge')}
             statusType="tagNotAired"
@@ -633,6 +844,8 @@ export function EpisodeList({
               isPlaying={isPlaying}
               isSelected={!isLocal && selectedEpisodeSet.has(epNum)}
               canToggleDelete={!isLocal && canManageFiles && selectableEpisodes.has(epNum)}
+              selectionMode={!isLocal && selectionMode}
+              onToggleSelect={!isLocal ? handleToggleEpisodeSelect : undefined}
               isFinal={!isLocal && finalEpisodes.has(epNum)}
               canRate={!isLocal && Boolean(mainAnime?.malId || mainAnime?.mal_id)}
               ratingScore={!isLocal ? episodeRatings[String(Number(epNum))]?.score : undefined}
@@ -647,6 +860,10 @@ export function EpisodeList({
               onRateEpisode={isLocal ? undefined : onRateEpisode}
               onOpenTorrents={openTorrents}
               showRating={!isLocal}
+              duplicateFiles={!isLocal && (fileStatus?.playableFiles?.length || 0) > 1 ? fileStatus.playableFiles : EMPTY_FILES}
+              activeFilePath={isLocal ? null : (isPlaying ? activePlaybackPath : null)}
+              canDeleteFiles={!isLocal && canManageFiles}
+              onDeleteEpisodeFile={isLocal ? undefined : onDeleteEpisodeFile}
             />
           );
         })}

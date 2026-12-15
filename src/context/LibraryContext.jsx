@@ -51,10 +51,12 @@ function buildLocalFilesIndex(localFiles) {
 }
 
 export function LibraryProvider({ children }) {
-  const { data, loading, setLocalFiles, setMyAnimes, setInboxItems, updateTransaction, libraryScopeReady, libraryScopeError, retryLibraryScope, recordActivitySnapshot } = useStore();
+  const { data, loading, setLocalFiles, setMyAnimes, setInboxItems, updateTransaction, libraryScopeReady, libraryScopeError, retryLibraryScope, recordActivitySnapshot, registerDataRestore } = useStore();
   const [syncing, setSyncing] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState(null);
   const [scanErrorState, setScanErrorState] = useState(null);
+  const [restoreSyncNonce, setRestoreSyncNonce] = useState(0);
+  const restoringRef = useRef(false);
   const [availabilityState, setAvailabilityState] = useState({ root: '', revision: -1, status: 'unknown' });
   const currentRoot = normalizeComparablePath(data.folderPath);
   const currentRootRef = useRef(currentRoot);
@@ -438,6 +440,10 @@ export function LibraryProvider({ children }) {
   );
 
   useEffect(() => {
+    if (restoringRef.current) {
+      stopWatcher();
+      return;
+    }
     const folderPath = data.folderPath;
     const compatible = folderPath && libraryScopeReady ? getCompatibleSync() : null;
     if (!compatible) {
@@ -456,7 +462,38 @@ export function LibraryProvider({ children }) {
     if (!compatible) clearFileSystemCaches();
     startWatcher(folderPath);
     automaticSyncRef.current();
-  }, [data.folderPath, libraryScopeReady, startWatcher, stopWatcher, getCompatibleSync]);
+  }, [data.folderPath, libraryScopeReady, restoreSyncNonce, startWatcher, stopWatcher, getCompatibleSync]);
+
+  useEffect(
+    () =>
+      registerDataRestore?.(async () => {
+        restoringRef.current = true;
+        latestSyncRef.current?.notifyReplaced();
+        syncRunIdRef.current += 1;
+        if (retrySyncRef.current) {
+          clearTimeout(retrySyncRef.current);
+          retrySyncRef.current = null;
+        }
+        setSyncing(false);
+        stopWatcher();
+        return {
+          abort: () => {
+            restoringRef.current = false;
+            if (mountedRef.current) setRestoreSyncNonce((n) => n + 1);
+          },
+          reload: async () => {
+            restoringRef.current = false;
+            clearFileSystemCaches();
+            if (mountedRef.current) {
+              setScanErrorState(null);
+              setAvailabilityState({ root: '', revision: -1, status: 'unknown' });
+              setRestoreSyncNonce((n) => n + 1);
+            }
+          },
+        };
+      }),
+    [registerDataRestore, stopWatcher],
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -515,7 +552,7 @@ export function LibraryProvider({ children }) {
   }, [data.inboxItems, data.myAnimes, setInboxItems]);
 
   useEffect(() => {
-    if (loading || libraryScopeReady || !libraryScopeError || !currentRoot) return;
+    if (loading || restoringRef.current || libraryScopeReady || !libraryScopeError || !currentRoot) return;
     setAvailabilityState((previous) => previous.root === currentRoot && previous.revision === rootRevision && previous.status === 'unavailable' ? previous : { root: currentRoot, revision: rootRevision, status: 'unavailable' });
     if ((data.inboxItems || []).some((item) => item.type === 'library_unavailable' && item.meta?.rootKey === currentRoot)) return;
     const root = currentRoot;

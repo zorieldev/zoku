@@ -11,9 +11,9 @@ use std::{
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, Runtime};
 
-const STORE_FILE: &str = "zoku-data.json";
-const DRAFT_FILE: &str = "rating-drafts.json";
-const SEASONAL_CACHE_FILE: &str = "seasonal-cache.json";
+pub(crate) const STORE_FILE: &str = "zoku-data.json";
+pub(crate) const DRAFT_FILE: &str = "rating-drafts.json";
+pub(crate) const SEASONAL_CACHE_FILE: &str = "seasonal-cache.json";
 const MAX_SEASONAL_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Default)]
@@ -22,6 +22,26 @@ pub(crate) struct AppStoreState {
     drafts: Mutex<()>,
     seasonal_cache: Mutex<()>,
     exit_on_close: AtomicBool,
+}
+
+impl AppStoreState {
+    pub(crate) fn lock_document(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, Option<Map<String, Value>>>, String> {
+        self.document
+            .lock()
+            .map_err(|_| "Store lock unavailable".to_string())
+    }
+
+    pub(crate) fn lock_drafts(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+        self.drafts
+            .lock()
+            .map_err(|_| "Draft lock unavailable".to_string())
+    }
+
+    pub(crate) fn set_exit_on_close(&self, value: bool) {
+        self.exit_on_close.store(value, Ordering::Release);
+    }
 }
 
 fn read_object(path: &Path) -> Result<Map<String, Value>, String> {
@@ -33,7 +53,7 @@ fn read_object(path: &Path) -> Result<Map<String, Value>, String> {
     }
 }
 
-fn validate_main(document: &Map<String, Value>) -> Result<(), String> {
+pub(crate) fn validate_main(document: &Map<String, Value>) -> Result<(), String> {
     for key in ["myAnimes", "localFiles", "settings"] {
         if document.get(key).is_some_and(|value| !value.is_object()) {
             return Err(format!(
@@ -137,7 +157,7 @@ pub(crate) async fn persist_app_store(
     .map_err(|error| error.to_string())?
 }
 
-fn validate_drafts(document: &Map<String, Value>) -> Result<(), String> {
+pub(crate) fn validate_drafts(document: &Map<String, Value>) -> Result<(), String> {
     if document.get("version").and_then(Value::as_u64) != Some(1)
         || !document.get("records").is_some_and(Value::is_array)
         || document
@@ -303,27 +323,29 @@ pub(crate) async fn persist_seasonal_cache(
     .map_err(|error| error.to_string())?
 }
 
+pub(crate) fn clear_seasonal_cache_sync<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let state = app.state::<AppStoreState>();
+    let _lock = state
+        .seasonal_cache
+        .lock()
+        .map_err(|_| "Seasonal cache lock unavailable")?;
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join(SEASONAL_CACHE_FILE);
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn clear_seasonal_cache(app: AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppStoreState>();
-        let _lock = state
-            .seasonal_cache
-            .lock()
-            .map_err(|_| "Seasonal cache lock unavailable")?;
-        let path = app
-            .path()
-            .app_data_dir()
-            .map_err(|error| error.to_string())?
-            .join(SEASONAL_CACHE_FILE);
-        match fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.to_string()),
-        }
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || clear_seasonal_cache_sync(&app))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 // Mantiene la firma para el contrato de validación del store en pruebas.

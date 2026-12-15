@@ -1140,6 +1140,49 @@
   white-space: nowrap;
 }
 
+.scheduleMetaRight {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.reminderToggleBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  border: var(--border-sm) solid var(--border-base);
+  background: var(--bg-dark);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition:
+    color var(--transition-hover-out-fast),
+    border-color var(--transition-hover-out-fast),
+    background-color var(--transition-hover-out-fast);
+}
+
+.reminderToggleBtn:hover {
+  color: var(--yellow);
+  border-color: var(--yellow-dim);
+  background: var(--yellow-010);
+  transition-duration: var(--dur-instant);
+}
+
+.reminderToggleBtn[data-active='true'] {
+  color: var(--yellow);
+  border-color: var(--yellow);
+  background: var(--yellow-010);
+}
+
+.reminderToggleBtn:focus-visible {
+  outline: var(--border-lg) solid var(--cyan);
+  outline-offset: 2px;
+}
+
 .emptyState {
   display: grid;
   min-height: var(--hud-empty-min-height);

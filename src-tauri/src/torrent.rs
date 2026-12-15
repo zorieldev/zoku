@@ -73,50 +73,27 @@ fn build_magnet(info_hash: &str, title: &str) -> String {
     )
 }
 
-async fn fetch_nyaa_inner(
-    client: &reqwest::Client,
-    query: String,
-    fansub: String,
-    category: String,
-) -> Result<Vec<TorrentItem>, String> {
-    let mut params = vec![
-        "page=rss".to_string(),
-        format!("c={}", category),
-        "f=0".to_string(),
-    ];
+fn looks_like_html_or_block_page(bytes: &[u8]) -> bool {
+    let prefix_len = bytes.len().min(512);
+    let head = String::from_utf8_lossy(&bytes[..prefix_len]).to_ascii_lowercase();
+    let trimmed = head.trim_start();
+    trimmed.starts_with("<!doctype html")
+        || trimmed.starts_with("<html")
+        || head.contains("<html")
+        || head.contains("cloudflare")
+        || head.contains("attention required")
+        || head.contains("access denied")
+        || head.contains("just a moment")
+}
 
-    let full_query = if !fansub.is_empty() {
-        if query.is_empty() {
-            format!("[{}]", fansub)
+fn parse_nyaa_rss_bytes(bytes: &[u8]) -> Result<Vec<TorrentItem>, String> {
+    let channel = Channel::read_from(bytes).map_err(|_| {
+        if looks_like_html_or_block_page(bytes) {
+            "NYAA_BLOCKED_OR_HTML: Nyaa devolvio una pagina HTML en lugar de RSS (posible bloqueo o proteccion activa).".to_string()
         } else {
-            format!("[{}] {}", fansub, query)
+            "NYAA_INVALID_RSS: La respuesta de Nyaa no es un feed RSS valido.".to_string()
         }
-    } else {
-        query.clone()
-    };
-
-    if !full_query.is_empty() {
-        params.push(format!("q={}", urlencoding::encode(&full_query)));
-    }
-
-    let url = format!("https://nyaa.si/?{}", params.join("&"));
-
-    let bytes = client
-        .get(&url)
-        .timeout(std::time::Duration::from_secs(30))
-        .send()
-        .await
-        .map_err(|error| format!("Error de conexion con Nyaa: {error}"))?
-        .error_for_status()
-        .map_err(|error| format!("Nyaa devolvio un estado invalido: {error}"))?
-        .bytes()
-        .await
-        .map_err(|error| format!("Error leyendo respuesta de Nyaa: {error}"))?;
-
-    let channel = match Channel::read_from(&bytes[..]) {
-        Ok(channel) => channel,
-        Err(_) => return Ok(vec![]),
-    };
+    })?;
 
     let items: Vec<TorrentItem> = channel
         .items()
@@ -169,6 +146,63 @@ async fn fetch_nyaa_inner(
         .collect();
 
     Ok(items)
+}
+
+fn classify_nyaa_response(
+    status: reqwest::StatusCode,
+    bytes: &[u8],
+) -> Result<Vec<TorrentItem>, String> {
+    if !status.is_success() {
+        if looks_like_html_or_block_page(bytes) {
+            return Err("NYAA_BLOCKED_OR_HTML: Nyaa devolvio una pagina HTML en lugar de RSS (posible bloqueo o proteccion activa).".to_string());
+        }
+        return Err(format!("Nyaa devolvio un estado invalido: HTTP {status}"));
+    }
+
+    parse_nyaa_rss_bytes(bytes)
+}
+
+async fn fetch_nyaa_inner(
+    client: &reqwest::Client,
+    query: String,
+    fansub: String,
+    category: String,
+) -> Result<Vec<TorrentItem>, String> {
+    let mut params = vec![
+        "page=rss".to_string(),
+        format!("c={}", category),
+        "f=0".to_string(),
+    ];
+
+    let full_query = if !fansub.is_empty() {
+        if query.is_empty() {
+            format!("[{}]", fansub)
+        } else {
+            format!("[{}] {}", fansub, query)
+        }
+    } else {
+        query.clone()
+    };
+
+    if !full_query.is_empty() {
+        params.push(format!("q={}", urlencoding::encode(&full_query)));
+    }
+
+    let url = format!("https://nyaa.si/?{}", params.join("&"));
+
+    let response = client
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|error| format!("Error de conexion con Nyaa: {error}"))?;
+    let status = response.status();
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| format!("Error leyendo respuesta de Nyaa: {error}"))?;
+
+    classify_nyaa_response(status, &bytes[..])
 }
 
 #[tauri::command]
@@ -233,4 +267,47 @@ pub async fn query_anilist(
     }
 
     Ok(json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify_nyaa_response, parse_nyaa_rss_bytes};
+    use reqwest::StatusCode;
+
+    #[test]
+    fn valid_empty_rss_returns_empty_vec() {
+        let rss = br#"<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Nyaa</title></channel></rss>"#;
+        let items = parse_nyaa_rss_bytes(rss).unwrap();
+        assert!(items.is_empty());
+    }
+
+    #[test]
+    fn html_block_response_returns_blocked_error() {
+        let html = b"<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>Cloudflare</body></html>";
+        let err = parse_nyaa_rss_bytes(html).unwrap_err();
+        assert!(err.contains("NYAA_BLOCKED_OR_HTML"));
+    }
+
+    #[test]
+    fn http_403_and_503_block_pages_return_blocked_error() {
+        let cloudflare_403 = b"<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head><body>Access denied</body></html>";
+        let err_403 = classify_nyaa_response(StatusCode::FORBIDDEN, cloudflare_403).unwrap_err();
+        assert!(err_403.contains("NYAA_BLOCKED_OR_HTML"));
+
+        let challenge_503 = b"<html><head><title>Just a moment...</title></head></html>";
+        let err_503 = classify_nyaa_response(StatusCode::SERVICE_UNAVAILABLE, challenge_503).unwrap_err();
+        assert!(err_503.contains("NYAA_BLOCKED_OR_HTML"));
+
+        let plain_500 = b"Internal Server Error";
+        let err_500 = classify_nyaa_response(StatusCode::INTERNAL_SERVER_ERROR, plain_500).unwrap_err();
+        assert!(err_500.contains("500"));
+        assert!(!err_500.contains("NYAA_BLOCKED_OR_HTML"));
+    }
+
+    #[test]
+    fn invalid_non_rss_payload_returns_invalid_rss_error() {
+        let garbage = b"not xml or rss at all";
+        let err = parse_nyaa_rss_bytes(garbage).unwrap_err();
+        assert!(err.contains("NYAA_INVALID_RSS"));
+    }
 }

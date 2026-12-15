@@ -1,6 +1,7 @@
 import { normalizeFolderIdentity, getFolderKind } from "./folderIdentity";
 import { getPreferredAnimeTitle } from "./animeEntry";
 import { calculateUserStatus } from "./animeStatus";
+import { extractEpisodeNumber } from "./fileParsing";
 import { findAnimeFolderCandidates } from "../services/fileSystem";
 
 function normalizeFileCount(folder) {
@@ -88,6 +89,43 @@ export function buildLibraryViewModel(myAnimes = {}, localFiles = {}, localFiles
       const fileCount = options.libraryAvailability && options.libraryAvailability !== "available" ? 0 : normalizeFileCount(folderMatch);
       const hasFiles = (!options.libraryAvailability || options.libraryAvailability === "available") &&
         !confirmedFolder?.isMissing && !confirmedFolder?.isAmbiguous && normalizeFileCount(confirmedFolder) > 0;
+      const watchedEpisodes = Array.isArray(anime?.watchedEpisodes)
+        ? [...new Set(anime.watchedEpisodes.filter((ep) => Number.isSafeInteger(ep) && ep >= 0))]
+        : [];
+      const watchedCount = watchedEpisodes.length;
+      const rawTotal = Number(anime?.totalEpisodes) || Number(anime?.episodes) || 0;
+      const totalEpisodes = Number.isSafeInteger(rawTotal) && rawTotal > 0 ? rawTotal : 0;
+      const progressPercent = totalEpisodes > 0
+        ? Math.min(100, Math.round((watchedCount / totalEpisodes) * 100))
+        : 0;
+      const maxWatched = watchedEpisodes.length > 0 ? Math.max(...watchedEpisodes) : 0;
+      const nextEpisode = maxWatched + 1;
+      const playableFiles = hasFiles
+        ? confirmedFolder.files.filter((file) => file && !file.isDownloading && file.path)
+        : [];
+      const nextEpisodeFile =
+        hasFiles && computedStatus !== "COMPLETED" && computedStatus !== "DROPPED"
+          ? playableFiles.find((file) => {
+              const ep = Number.isFinite(file.episodeNumber)
+                ? file.episodeNumber
+                : extractEpisodeNumber(file.name, [
+                    anime?.title || "",
+                    anime?.title_english,
+                    ...(anime?.synonyms || []),
+                    anime?.folderName,
+                  ]);
+              return ep === nextEpisode;
+            }) || null
+          : null;
+      const canOpenFolder = Boolean(
+        hasPersistedLink &&
+        confirmedFolder &&
+        !confirmedFolder.isMissing &&
+        !confirmedFolder.isAmbiguous &&
+        !confirmedFolder.isRootFile &&
+        confirmedFolder.physicalPath &&
+        (!options.libraryAvailability || options.libraryAvailability === "available"),
+      );
 
       return {
         malId: anime.malId,
@@ -99,6 +137,13 @@ export function buildLibraryViewModel(myAnimes = {}, localFiles = {}, localFiles
         isSuggested: Boolean(folderMatch?.isSuggested),
         isTrackingOnly: libraryStatus === "NO_FILES",
         fileCount,
+        watchedCount,
+        totalEpisodes,
+        progressPercent,
+        nextEpisode,
+        nextEpisodeFile,
+        candidateFiles: playableFiles,
+        canOpenFolder,
         resolvedFolderName: anime.autoLinkDisabled ? null : folderMatch?.folderName || anime.folderName || null,
         folderMatch,
         isMissing: options.libraryAvailability === "available" && hasPersistedLink && (!confirmedFolder || Boolean(confirmedFolder.isMissing)),

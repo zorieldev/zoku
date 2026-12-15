@@ -14,9 +14,6 @@ const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 function isCompletedOrDropped(anime) {
   if (!anime) return false;
-  if (anime.userStatus === "COMPLETED" || anime.userStatus === "DROPPED") {
-    return true;
-  }
   const computedStatus = calculateUserStatus(anime);
   return computedStatus === "COMPLETED" || computedStatus === "DROPPED";
 }

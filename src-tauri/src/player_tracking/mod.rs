@@ -17,6 +17,7 @@ use tauri::{ipc::Channel, Manager, State};
 use tokio::sync::watch;
 
 use crate::secure_fs::{current_root, ensure_within_root, LibraryState};
+pub(crate) use process::post_wm_close_to_pid;
 use process::{same_path, ProcessIdentity};
 
 fn now_ms() -> u64 {
@@ -542,16 +543,70 @@ pub(crate) async fn close_verified_process(
     pid: u32,
     media: &Path,
 ) -> Option<bool> {
-    verified_close_target(tracking, pid, media)
-        .await
-        .map(|process| process.terminate())
+    let (process, mpv_pipe) = verified_close_target_with_pipe(tracking, pid, media).await?;
+    if process.running() == Some(false) {
+        return Some(true);
+    }
+
+    let mut graceful_sent = false;
+
+    #[cfg(windows)]
+    if let Some((pipe_path, executable)) = mpv_pipe.as_ref() {
+        if let Ok((pipe, owner)) = mpv::open_pipe(pipe_path, executable) {
+            if owner.pid == process.pid && owner.creation == process.creation {
+                let mut stream = tokio::io::BufReader::new(pipe);
+                if tokio::time::timeout(
+                    Duration::from_millis(500),
+                    mpv::quit_player(&mut stream),
+                )
+                .await
+                .map(|res| res.is_ok())
+                .unwrap_or(false)
+                {
+                    graceful_sent = true;
+                }
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    let _ = mpv_pipe;
+
+    if !graceful_sent {
+        graceful_sent = process.request_graceful_close();
+    }
+
+    if graceful_sent {
+        for _ in 0..30 {
+            if process.running() == Some(false) {
+                return Some(true);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if process.running() == Some(false) {
+            return Some(true);
+        }
+    }
+
+    Some(process.terminate() || process.running() == Some(false))
 }
 
+#[allow(dead_code)]
 async fn verified_close_target(
     tracking: &PlayerTrackingState,
     pid: u32,
     media: &Path,
 ) -> Option<Arc<ProcessIdentity>> {
+    verified_close_target_with_pipe(tracking, pid, media)
+        .await
+        .map(|(process, _)| process)
+}
+
+async fn verified_close_target_with_pipe(
+    tracking: &PlayerTrackingState,
+    pid: u32,
+    media: &Path,
+) -> Option<(Arc<ProcessIdentity>, Option<(String, PathBuf)>)> {
     let active = tracking.lifecycle.lock().await;
     if let Some(current) = active.as_ref() {
         let shared = current.shared.lock().ok()?;
@@ -563,7 +618,16 @@ async fn verified_close_target(
                     .iter()
                     .any(|candidate| same_path(candidate, media))
             {
-                return Some(actual.clone());
+                let mpv_pipe = if current.descriptor.player == "mpv" {
+                    current
+                        .descriptor
+                        .pipe
+                        .clone()
+                        .map(|pipe| (pipe, current.descriptor.executable.clone()))
+                } else {
+                    None
+                };
+                return Some((actual.clone(), mpv_pipe));
             }
         }
     }
@@ -574,8 +638,19 @@ async fn verified_close_target(
             same_path(media, &descriptor.expected_path)
                 && descriptor.launched.as_ref().map(|process| process.pid) == Some(pid)
         })
-        .and_then(|descriptor| descriptor.launched.as_ref())
-        .cloned()
+        .and_then(|descriptor| {
+            descriptor.launched.as_ref().map(|process| {
+                let mpv_pipe = if descriptor.player == "mpv" {
+                    descriptor
+                        .pipe
+                        .clone()
+                        .map(|pipe| (pipe, descriptor.executable.clone()))
+                } else {
+                    None
+                };
+                (process.clone(), mpv_pipe)
+            })
+        })
 }
 
 #[derive(Clone, Debug)]

@@ -9,7 +9,7 @@ function getTranslator(locale) {
   return i18n.getFixedT(resolveLocaleTag(locale));
 }
 
-function getDateLocale(locale) {
+export function getDateLocale(locale) {
   return resolveLocaleTag(locale) === "en" ? "en-US" : "es";
 }
 

@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { LinkIcon, UnlinkIcon, TrashIcon, CloseIcon, MoreHorizontalIcon } from '../icons';
+import { LinkIcon, UnlinkIcon, TrashIcon, CloseIcon, MoreHorizontalIcon, FolderIcon, PlayIcon } from '../icons';
 import Tooltip from '../ui/Tooltip';
 import { preloadImageUrl } from '../../utils/imageCache';
 import { getPreferredAnimeTitle } from '../../utils/animeEntry';
@@ -15,6 +15,8 @@ function LibraryAnimeCard({
   onDelete,
   onRemove,
   onLink,
+  onPlayNext,
+  onOpenFolder,
   viewMode = 'GRID',
   instant = false,
 }) {
@@ -23,11 +25,39 @@ function LibraryAnimeCard({
   const [isOptionsOpen, setIsOptionsOpen] = useState(false);
   const actionsRef = useRef(null);
   const triggerRef = useRef(null);
-  const { anime, computedStatus, libraryStatus, fileCount, isMissing } = item;
+  const {
+    anime,
+    computedStatus,
+    libraryStatus,
+    fileCount,
+    isMissing,
+    watchedCount: itemWatchedCount,
+    totalEpisodes: itemTotalEpisodes,
+    nextEpisode: itemNextEpisode,
+    nextEpisodeFile,
+    canOpenFolder = false,
+  } = item;
   const image = anime?.images?.jpg?.large_image_url || anime?.coverImage || '';
   const title = getPreferredAnimeTitle(anime, titleLanguage, t('pages.discoverCard.unknownTitle'));
   const typeLabel = anime?.type ? String(anime.type).replace(/_/g, ' ') : null;
   const canDelete = libraryStatus === 'LINKED' && fileCount > 0 && !isMissing;
+  const watchedCount = Number.isFinite(itemWatchedCount)
+    ? itemWatchedCount
+    : Array.isArray(anime?.watchedEpisodes)
+      ? new Set(anime.watchedEpisodes.filter((ep) => Number.isSafeInteger(ep) && ep >= 0)).size
+      : 0;
+  const rawTotal = Number.isFinite(itemTotalEpisodes)
+    ? itemTotalEpisodes
+    : Number(anime?.totalEpisodes) || Number(anime?.episodes) || 0;
+  const totalEpisodes = Number.isSafeInteger(rawTotal) && rawTotal > 0 ? rawTotal : 0;
+  const nextEpisode = Number.isFinite(itemNextEpisode) ? itemNextEpisode : watchedCount + 1;
+  const showProgress = totalEpisodes > 0 || watchedCount > 0;
+  const progressText = totalEpisodes > 0 ? `${watchedCount}/${totalEpisodes}` : `${watchedCount}/?`;
+  const progressAria = totalEpisodes > 0
+    ? t('pages.libraryCard.progressAria', { watched: watchedCount, total: totalEpisodes })
+    : t('pages.libraryCard.progressUnknownAria', { watched: watchedCount });
+  const canPlayNext = Boolean(nextEpisodeFile && onPlayNext);
+  const canOpenLinkedFolder = Boolean(canOpenFolder && onOpenFolder);
   const userStatusLabel = computedStatus
     ? t(`pages.libraryCard.userStatus.${computedStatus}`, { defaultValue: computedStatus })
     : null;
@@ -80,6 +110,19 @@ function LibraryAnimeCard({
         data-open={isOptionsOpen ? 'true' : 'false'}
         aria-hidden={!isOptionsOpen}
       >
+        {canOpenLinkedFolder && (
+          <button
+            className={styles.actionButton}
+            type="button"
+            tabIndex={actionTabIndex}
+            onClick={handleAction(onOpenFolder)}
+            aria-label={t('pages.libraryCard.openFolderAria')}
+            data-tooltip={t('pages.libraryCard.openFolderTooltip')}
+          >
+            <FolderIcon size={14} />
+          </button>
+        )}
+
         {libraryStatus === 'LINKED' ? (
           <button
             className={styles.actionButton}
@@ -129,6 +172,21 @@ function LibraryAnimeCard({
           <CloseIcon size={14} />
         </button>
       </div>
+
+      {canPlayNext && (
+        <button
+          className={[styles.actionButton, styles.playAction].join(' ')}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onPlayNext();
+          }}
+          aria-label={t('pages.libraryCard.playNextAria', { ep: nextEpisode })}
+          data-tooltip={t('pages.libraryCard.playNextTooltip', { ep: nextEpisode })}
+        >
+          <PlayIcon size={14} />
+        </button>
+      )}
 
       <button
         ref={triggerRef}
@@ -196,6 +254,21 @@ function LibraryAnimeCard({
             <span className={styles.fileCountBadge}>
               {t('pages.libraryCard.fileUpper', { count: fileCount })}
             </span>
+
+            {showProgress && (
+              <span className={styles.listProgressGroup}>
+                <span className={styles.progressCountText}>{progressText}</span>
+                {totalEpisodes > 0 && (
+                  <progress
+                    className={styles.progressBar}
+                    value={Math.min(watchedCount, totalEpisodes)}
+                    max={totalEpisodes}
+                    data-status={computedStatus}
+                    aria-label={progressAria}
+                  />
+                )}
+              </span>
+            )}
           </div>
         </div>
 
@@ -274,8 +347,20 @@ function LibraryAnimeCard({
           <span className={styles.fileCountText}>
             {t('pages.libraryCard.fileShort', { count: fileCount })}
           </span>
+          {showProgress && (
+            <span className={styles.progressCountText}>{progressText}</span>
+          )}
           {typeLabel && <span className={styles.typeText}>{typeLabel}</span>}
         </div>
+        {totalEpisodes > 0 && (
+          <progress
+            className={styles.progressBar}
+            value={Math.min(watchedCount, totalEpisodes)}
+            max={totalEpisodes}
+            data-status={computedStatus}
+            aria-label={progressAria}
+          />
+        )}
       </div>
     </div>
   );

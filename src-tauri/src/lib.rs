@@ -1,5 +1,9 @@
+mod airing_reminders;
 mod app_store;
 mod atomic_file;
+mod autostart;
+mod backup;
+mod discord_rpc;
 mod playback;
 mod player_tracking;
 mod recent_activity;
@@ -21,13 +25,23 @@ use tauri_plugin_opener::OpenerExt;
 #[derive(Default)]
 struct AppRuntimeState {
     is_quitting: AtomicBool,
+    has_shown_once: AtomicBool,
 }
 
 fn restore_main_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
+        let first_show = !app
+            .state::<AppRuntimeState>()
+            .has_shown_once
+            .swap(true, Ordering::SeqCst);
         let _ = window.show();
-        let _ = window.unminimize();
+        if first_show {
+            let _ = window.maximize();
+        } else {
+            let _ = window.unminimize();
+        }
         let _ = window.set_focus();
+        tray::schedule_taskbar_overlay_sync(app);
     }
 }
 
@@ -38,6 +52,7 @@ fn set_tray_language(app: tauri::AppHandle, language: String) -> Result<(), Stri
         tray.set_menu(Some(menu))
             .map_err(|error| error.to_string())?;
     }
+    tray::refresh_tray_tooltip(&app, &language).map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -118,8 +133,10 @@ pub fn run() {
         .expect("Failed to build reqwest client");
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            restore_main_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if !autostart::is_minimized_arg(argv.iter().skip(1)) {
+                restore_main_window(app);
+            }
         }))
         .manage(client)
         .manage(secure_fs::LibraryState::new())
@@ -128,8 +145,13 @@ pub fn run() {
         .manage(AppRuntimeState::default())
         .manage(settings_exit::ExitGuard::default())
         .manage(app_store::AppStoreState::default())
+        .manage(backup::BackupState::default())
+        .manage(airing_reminders::AiringRemindersState::new())
+        .manage(discord_rpc::DiscordRpcState::new())
+        .manage(tray::TrayBadgeState::default())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -170,14 +192,36 @@ pub fn run() {
                 });
 
             if let Some(icon) = app.default_window_icon().cloned() {
+                app.state::<tray::TrayBadgeState>().init_from_icon(&icon);
                 tray = tray.icon(icon);
             }
 
             tray.build(app)?;
 
-            // Maximizar la ventana principal programáticamente para evitar bugs con los bordes
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.maximize();
+            if autostart::launched_minimized() {
+                tray::mark_taskbar_overlay_dirty(app.handle());
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+                    if !handle
+                        .state::<AppRuntimeState>()
+                        .has_shown_once
+                        .load(Ordering::SeqCst)
+                    {
+                        #[cfg(target_os = "windows")]
+                        trim_working_set_windows();
+                    }
+                });
+            } else {
+                app.state::<AppRuntimeState>()
+                    .has_shown_once
+                    .store(true, Ordering::SeqCst);
+                // Maximizar la ventana principal programáticamente para evitar bugs con los bordes
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.maximize();
+                    let _ = window.set_focus();
+                }
             }
 
             Ok(())
@@ -187,18 +231,25 @@ pub fn run() {
                 return;
             }
 
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if !window.state::<AppRuntimeState>().is_quitting.load(Ordering::SeqCst) {
-                    api.prevent_close();
-                    if settings_exit::should_exit_on_close(window.app_handle()) {
-                        settings_exit::request_exit(window.app_handle());
-                        return;
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    if !window.state::<AppRuntimeState>().is_quitting.load(Ordering::SeqCst) {
+                        api.prevent_close();
+                        if settings_exit::should_exit_on_close(window.app_handle()) {
+                            settings_exit::request_exit(window.app_handle());
+                            return;
+                        }
+                        tray::mark_taskbar_overlay_dirty(window.app_handle());
+                        let _ = window.hide();
+                        let _ = window.minimize();
+                        #[cfg(target_os = "windows")]
+                        trim_working_set_windows();
                     }
-                    let _ = window.hide();
-                    let _ = window.minimize();
-                    #[cfg(target_os = "windows")]
-                    trim_working_set_windows();
                 }
+                WindowEvent::Focused(true) => {
+                    tray::sync_taskbar_overlay_if_dirty(window.app_handle());
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -212,6 +263,7 @@ pub fn run() {
             settings_exit::set_exit_guard_ready,
             settings_exit::resolve_exit_request,
             set_tray_language,
+            tray::set_tray_unread_count,
             playback::check_player_status,
             playback::detect_default_video_player,
             playback::detect_known_player,
@@ -226,12 +278,26 @@ pub fn run() {
             secure_fs::ensure_library_scope,
             secure_fs::scan_library_entries,
             secure_fs::secure_delete_path,
+            secure_fs::open_library_folder,
+            airing_reminders::sync_airing_reminders,
             recent_activity::load_recent_activity,
             recent_activity::commit_recent_activity,
             torrent::fetch_nyaa,
             torrent::query_anilist,
             xml_export::export_mal_xml,
             release_check::check_latest_release,
+            autostart::get_autostart_status,
+            autostart::set_autostart_config,
+            discord_rpc::sync_discord_rpc,
+            backup::list_backups,
+            backup::create_backup,
+            backup::run_scheduled_backup_if_due,
+            backup::export_backup_file,
+            backup::inspect_local_backup,
+            backup::pick_and_inspect_backup_file,
+            backup::restore_backup,
+            backup::delete_local_backup,
+            backup::open_backups_folder,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

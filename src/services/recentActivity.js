@@ -531,14 +531,56 @@ export function createRecentActivityService({
     return { saved: pendingDoc === null, timedOut: false };
   }
 
+  async function drainForRestore({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+    admissionClosed = true;
+    generation += 1;
+    hydrationToken += 1;
+    loadPromise = null;
+    loading = false;
+    update();
+
+    const status = await waitForIdle(normalizeTimeout(timeoutMs));
+    if (status === 'timeout') {
+      admissionClosed = false;
+      update();
+      throw errorFor('timeout');
+    }
+  }
+
+  async function reload({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+    admissionClosed = true;
+    generation += 1;
+    hydrationToken += 1;
+    loadPromise = null;
+    loading = false;
+    update();
+
+    const status = await waitForIdle(normalizeTimeout(timeoutMs));
+    if (status === 'timeout') {
+      admissionClosed = false;
+      update();
+      throw errorFor('timeout');
+    }
+
+    durable = null;
+    pendingDoc = null;
+    saveError = null;
+    loadError = null;
+    admissionClosed = false;
+    update();
+    return load();
+  }
+
   return {
     getSnapshot,
     subscribe,
     load,
+    reload,
     mutate,
     retry,
     reset,
     beginClose,
+    drainForRestore,
     resume,
     flushForExit,
     getGeneration,

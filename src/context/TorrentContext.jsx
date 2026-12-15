@@ -15,7 +15,7 @@ import {
   getEffectiveTorrentSourceFansub,
 } from '../utils/torrentConfig';
 import { TORRENT_REFRESH_INTERVAL_MS } from '../constants';
-import { fetchNyaaFeed, clearNyaaCache } from '../services/nyaa';
+import { fetchNyaaFeed, formatNyaaError, clearNyaaCache } from '../services/nyaa';
 import {
   mergeFeedItems,
   MAX_FEED_ITEMS,
@@ -291,8 +291,10 @@ export function TorrentProvider({ children }) {
                 lastFetch: previousFeed?.lastFetch || null,
                 error:
                   typeof result.reason === 'string'
-                    ? result.reason
-                    : `Error al obtener torrents de ${feed.fansub}.`,
+                    ? formatNyaaError(result.reason)
+                    : result.reason?.message
+                      ? formatNyaaError(result.reason)
+                      : `Error al obtener torrents de ${feed.fansub}.`,
               };
               errors.push(nextFeeds[feed.key].error);
             }

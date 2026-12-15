@@ -3,6 +3,7 @@ import { normalizeTitleLanguage } from './animeEntry';
 import { buildPlayerConfig, isValidPlayerConfig } from './playerDetection';
 import { DEFAULT_DIARY_CRITERIA } from './ratings';
 import { normalizeCompletionCleanupPrompt } from './completionCleanup';
+import { normalizeBackupSettings } from './backupConfig';
 
 const BAR_KEYS = ['showInfo', 'showNotes', 'showHistory', 'showProgressBar', 'showTimer'];
 const LEGACY_BAR_KEYS = ['hideInfo', 'hideNotes', 'hideHistory', 'hideTopProgressBar', 'hideTimer'];
@@ -10,10 +11,15 @@ const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // Los campos editables planos mantienen preferencias ajenas y datos vivos de biblioteca fuera del borrador.
 export function projectSettings(settings = {}) {
+  const backup = normalizeBackupSettings(settings.backup);
   return {
     uiLanguage: normalizeUiLanguage(settings.uiLanguage),
     titleLanguage: normalizeTitleLanguage(settings.titleLanguage),
     closeBehavior: settings.closeBehavior === 'exit' ? 'exit' : 'tray',
+    startWithWindows: Boolean(settings.startWithWindows),
+    startMinimized: settings.startMinimized !== false,
+    discordRpcEnabled: settings.discordRpcEnabled !== false,
+    discordRpcPrivacyMode: Boolean(settings.discordRpcPrivacyMode),
     watchMarkingMode: settings.watchMarkingMode === 'manual' ? 'manual' : 'automatic',
     completionCleanupPrompt: normalizeCompletionCleanupPrompt(settings.completionCleanupPrompt),
     groupHistoryEpisodes: settings.groupHistoryEpisodes !== false,
@@ -32,6 +38,8 @@ export function projectSettings(settings = {}) {
     ratingStep: [0.1, 0.5, 1].includes(settings.diaryConfig?.ratingStep) ? settings.diaryConfig.ratingStep : 0.5,
     diaryCriteria: settings.diaryConfig?.criteria || DEFAULT_DIARY_CRITERIA,
     mutedRatingAnimeIds: settings.mutedRatingAnimeIds || [],
+    backupEnabled: backup.enabled,
+    backupFrequency: backup.frequency,
     ...Object.fromEntries(BAR_KEYS.map((key, index) => [key,
       settings.playbackBarConfig?.[key] !== false && !settings.playbackBarConfig?.[LEGACY_BAR_KEYS[index]],
     ])),
@@ -50,7 +58,8 @@ export function applySettingsPatch(settings, patch, folderPath) {
   const next = { ...settings };
   const torrentKeys = ['resolution', 'language', 'fansubs'];
   const diaryKeys = ['diaryMode', 'diaryCriteria', 'ratingStep'];
-  const nestedKeys = [...torrentKeys, ...diaryKeys, ...BAR_KEYS, 'rememberViewAndSort'];
+  const backupKeys = ['backupEnabled', 'backupFrequency'];
+  const nestedKeys = [...torrentKeys, ...diaryKeys, ...backupKeys, ...BAR_KEYS, 'rememberViewAndSort'];
   Object.entries(patch).forEach(([key, value]) => {
     if (!nestedKeys.includes(key)) next[key] = value;
   });
@@ -71,6 +80,13 @@ export function applySettingsPatch(settings, patch, folderPath) {
   }
   if ('rememberViewAndSort' in patch) {
     next.libraryPreferences = { ...next.libraryPreferences, rememberViewAndSort: patch.rememberViewAndSort };
+  }
+  if ('backupEnabled' in patch || 'backupFrequency' in patch) {
+    const currentBackup = normalizeBackupSettings(settings.backup);
+    next.backup = {
+      enabled: 'backupEnabled' in patch ? Boolean(patch.backupEnabled) : currentBackup.enabled,
+      frequency: 'backupFrequency' in patch ? patch.backupFrequency : currentBackup.frequency,
+    };
   }
   if ('playerConfig' in patch) {
     next.player = patch.playerConfig?.key || '';
@@ -94,6 +110,9 @@ export function validateSettingsDraft(draft) {
   }
   if (draft.playerConfig && !isValidPlayerConfig(draft.playerConfig)) {
     return { section: 'playback', field: 'playerConfig', message: i18n.t('config.validation.playerExecutable') };
+  }
+  if (draft.backupFrequency !== undefined && !['weekly', 'monthly'].includes(draft.backupFrequency)) {
+    return { section: 'data', field: 'backupFrequency', message: i18n.t('config.validation.backupFrequency') };
   }
   const names = (draft.diaryCriteria || []).map((criterion) => criterion.name.trim().toLocaleLowerCase());
   if ((draft.diaryMode === 'criteria' && names.length === 0) || names.some((name) => !name) || new Set(names).size !== names.length) {

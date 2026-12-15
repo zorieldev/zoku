@@ -11,9 +11,11 @@ import { SettingsGroup, SettingRow, SettingsSegmented, SettingsSwitch } from '..
 import ConfirmModal from '../components/ui/ConfirmModal';
 import FansubOnboardingModal from '../components/ui/FansubOnboardingModal';
 import MalXmlExportModal from '../components/configuration/MalXmlExportModal';
+import BackupRestoreModal from '../components/configuration/BackupRestoreModal';
 import ExternalPlayerSelect from '../components/ui/ExternalPlayerSelect';
 import { ContextualGuide, GuideHelpTrigger } from '../components/ui/ContextualGuide';
 import { detectDefaultVideoPlayer, detectKnownPlayer, selectFolder, selectPlayerExecutable } from '../services/fileSystem';
+import { getAutostartStatus, setAutostartConfig } from '../services/autostart';
 import { detectInstalledPlayers } from '../services/playerDiscovery';
 import {
   buildInstalledOtherPlayerOptions,
@@ -37,7 +39,34 @@ import {
 } from '../utils/malXmlExport';
 import { fetchConfirmedMalIdsByAniListIds } from '../services/api';
 import { exportMalXmlFile } from '../services/malXmlExport';
-import { AlertCircleIcon, CloseIcon, DownloadIcon, FolderIcon, LinkIcon, RefreshIcon, StarIcon } from '../components/icons';
+import {
+  deleteLocalBackup,
+  exportBackupFile,
+  inspectLocalBackup,
+  listBackups,
+  openBackupsFolder,
+  pickAndInspectBackupFile,
+  runScheduledBackupIfDue,
+} from '../services/backup';
+import {
+  BACKUP_RETENTION,
+  formatBackupBytes,
+  formatBackupTimestamp,
+  formatDisplayPath,
+  getAutoRetentionLimit,
+} from '../utils/backupConfig';
+import {
+  AlertCircleIcon,
+  CloseIcon,
+  DownloadIcon,
+  FolderIcon,
+  LinkIcon,
+  RefreshIcon,
+  RevertIcon,
+  SaveIcon,
+  StarIcon,
+  TrashIcon,
+} from '../components/icons';
 import { Tooltip } from '../components/ui/Tooltip';
 import styles from './Configuration.module.css';
 
@@ -54,9 +83,45 @@ const ANILIST_HOME_URL = 'https://anilist.co/';
 const NYAA_HOME_URL = 'https://nyaa.si/';
 const isConfigPath = (path) => path.replace(/\/$/, '') === '/configuration';
 
+const getBackupErrorKey = (err) =>
+  typeof err?.code === 'string' && err.code
+    ? `config.data.backups.errors.${err.code}`
+    : 'config.data.backups.errors.unknown';
+
+const withAutostartBaseline = (projected, status) => {
+  if (!status?.supported) return projected;
+  const effectiveEnabled = Boolean(status.enabled && !status.disabledBySystem);
+  const effectiveMinimized = status.enabled
+    ? Boolean(status.minimized)
+    : projected.startMinimized;
+  if (
+    projected.startWithWindows === effectiveEnabled &&
+    projected.startMinimized === effectiveMinimized
+  ) {
+    return projected;
+  }
+  return {
+    ...projected,
+    startWithWindows: effectiveEnabled,
+    startMinimized: effectiveMinimized,
+  };
+};
+
 const Configuration = () => {
-  const { t } = useTranslation();
-  const { data, setSettings, setMyAnimes, setFolderPath, clearAllData, loading, loadError, reloadStore } = useStore();
+  const { t, i18n } = useTranslation();
+  const {
+    data,
+    setSettings,
+    setMyAnimes,
+    setFolderPath,
+    flushPendingWrites,
+    clearAllData,
+    restoreFromBackup,
+    getLatestStoreSnapshot,
+    loading,
+    loadError,
+    reloadStore,
+  } = useStore();
   const navigate = useNavigate();
   const location = useLocation();
   const updater = useOptionalUpdater();
@@ -85,7 +150,22 @@ const Configuration = () => {
   const [exportFeedback, setExportFeedback] = useState(null);
   const [showClearModal, setShowClearModal] = useState(false);
   const [showFansubModal, setShowFansubModal] = useState(false);
+  const [backups, setBackups] = useState([]);
+  const [backupsLoading, setBackupsLoading] = useState(false);
+  const [backupsErrorKey, setBackupsErrorKey] = useState('');
+  const [isExportingBackup, setIsExportingBackup] = useState(false);
+  const [isPickingBackup, setIsPickingBackup] = useState(false);
+  const [isInspectingBackupId, setIsInspectingBackupId] = useState('');
+  const [isRestoringBackup, setIsRestoringBackup] = useState(false);
+  const [isDeletingBackup, setIsDeletingBackup] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState(null);
+  const [restoreInspection, setRestoreInspection] = useState(null);
+  const [restoreModalErrorKey, setRestoreModalErrorKey] = useState('');
+  const [deleteBackupTarget, setDeleteBackupTarget] = useState(null);
   const [openGuideSection, setOpenGuideSection] = useState(null);
+  const [autostartStatus, setAutostartStatus] = useState(null);
+  const autostartStatusRef = useRef(null);
+  autostartStatusRef.current = autostartStatus;
   const [playerKey, setPlayerKey] = useState(() => getInitialPlayerSelection(data.settings));
   const [installedPlayers, setInstalledPlayers] = useState([]);
   const [isScanningPlayers, setIsScanningPlayers] = useState(false);
@@ -103,10 +183,17 @@ const Configuration = () => {
   const focusedLocation = useRef(null);
   const playerRequest = useRef(0);
   const installedScanRequest = useRef(0);
+  const backupsRequest = useRef(0);
+  const autostartRequest = useRef(0);
   const alive = useRef(true);
   const clearing = useRef(false);
   const exportingRef = useRef(false);
   const checkingMalIdsRef = useRef(false);
+  const exportingBackupRef = useRef(false);
+  const pickingBackupRef = useRef(false);
+  const inspectingBackupRef = useRef(false);
+  const restoringBackupRef = useRef(false);
+  const deletingBackupRef = useRef(false);
   const draft = state.draft;
   const isDirty = Object.keys(getSettingsPatch(state.baseline, draft)).length > 0;
 
@@ -121,8 +208,20 @@ const Configuration = () => {
   const section = sections.find((item) => item.key === (hashSection || querySection)) || sections[0];
   const validation = validateSettingsDraft(draft);
   const invalidTelemetryPort = Boolean(validation?.field === 'customTelemetryPort');
-  const busy = isSaving || isResolvingPlayer || isChangingFolder || isClearing || isExporting || isCheckingMalIds;
-  const disabled = Boolean(loading || loadError) || !guard.ready || exitPending || busy;
+  const busy =
+    isSaving ||
+    isResolvingPlayer ||
+    isChangingFolder ||
+    isClearing ||
+    isExporting ||
+    isCheckingMalIds ||
+    isExportingBackup ||
+    isPickingBackup ||
+    Boolean(isInspectingBackupId) ||
+    isRestoringBackup ||
+    isDeletingBackup;
+  const recoveryDisabled = Boolean(loading) || !guard.ready || exitPending || busy;
+  const disabled = Boolean(loadError) || recoveryDisabled;
 
   useEffect(() => {
     if (invalidTelemetryPort && playerKey !== 'mpc') setPortRecovery(true);
@@ -134,7 +233,27 @@ const Configuration = () => {
       alive.current = false;
       playerRequest.current += 1;
       installedScanRequest.current += 1;
+      backupsRequest.current += 1;
+      autostartRequest.current += 1;
     };
+  }, []);
+
+  const loadBackupsList = useCallback(async () => {
+    const requestId = ++backupsRequest.current;
+    setBackupsLoading(true);
+    setBackupsErrorKey('');
+    try {
+      const items = await listBackups();
+      if (!alive.current || requestId !== backupsRequest.current) return;
+      setBackups(Array.isArray(items) ? items : []);
+    } catch (listErr) {
+      if (!alive.current || requestId !== backupsRequest.current) return;
+      setBackupsErrorKey(listErr?.code ? getBackupErrorKey(listErr) : 'config.data.backups.listError');
+    } finally {
+      if (alive.current && requestId === backupsRequest.current) {
+        setBackupsLoading(false);
+      }
+    }
   }, []);
 
   const scanInstalledPlayers = useCallback(async (showSpinner = false) => {
@@ -168,6 +287,35 @@ const Configuration = () => {
   }, [section.key, scanInstalledPlayers]);
 
   useEffect(() => {
+    if (section.key === 'data') {
+      void loadBackupsList();
+    }
+  }, [section.key, loadBackupsList]);
+
+  useEffect(() => {
+    if (section.key !== 'general') return;
+    const requestId = ++autostartRequest.current;
+    void getAutostartStatus()
+      .then((status) => {
+        if (!alive.current || requestId !== autostartRequest.current) return;
+        autostartStatusRef.current = status;
+        setAutostartStatus(status);
+        if (!status?.supported) return;
+        setState((previous) => {
+          const nextBaseline = withAutostartBaseline(previous.baseline, status);
+          if (nextBaseline === previous.baseline) {
+            return previous;
+          }
+          return {
+            baseline: nextBaseline,
+            draft: reconcileSettingsDraft(previous.baseline, previous.draft, nextBaseline),
+          };
+        });
+      })
+      .catch(() => {});
+  }, [section.key]);
+
+  useEffect(() => {
     if (section.key !== 'about' || appVersionStatus !== 'idle') return undefined;
     let active = true;
     Promise.resolve(getVersion())
@@ -197,7 +345,10 @@ const Configuration = () => {
   }, [section.key]);
 
   useEffect(() => {
-    const nextBaseline = projectSettings(data.settings);
+    const nextBaseline = withAutostartBaseline(
+      projectSettings(data.settings),
+      autostartStatusRef.current,
+    );
     setState((previous) => ({
       baseline: nextBaseline,
       draft: reconcileSettingsDraft(previous.baseline, previous.draft, nextBaseline),
@@ -248,7 +399,10 @@ const Configuration = () => {
   const discard = useCallback(() => {
     playerRequest.current += 1;
     setIsResolvingPlayer(false);
-    const baseline = projectSettings(dataRef.current.settings);
+    const baseline = withAutostartBaseline(
+      projectSettings(dataRef.current.settings),
+      autostartStatusRef.current,
+    );
     const nextState = { baseline, draft: baseline };
     stateRef.current = nextState;
     setState(nextState);
@@ -275,21 +429,73 @@ const Configuration = () => {
     setNoticeKey('');
     savePromise.current = (async () => {
       try {
+        let updatedAutostart = null;
+        let effectivePatch = patch;
+        if ('startWithWindows' in patch || 'startMinimized' in patch) {
+          const nextEnabled =
+            'startWithWindows' in patch
+              ? Boolean(patch.startWithWindows)
+              : Boolean(snapshot.baseline.startWithWindows);
+          const nextMinimized =
+            'startMinimized' in patch
+              ? Boolean(patch.startMinimized)
+              : Boolean(snapshot.baseline.startMinimized);
+          try {
+            updatedAutostart = await setAutostartConfig({
+              enabled: nextEnabled,
+              minimized: nextMinimized,
+            });
+          } catch {
+            if (alive.current) setError(t('config.general.autostartSaveError'));
+            return false;
+          }
+          effectivePatch = {
+            ...patch,
+            startWithWindows: nextEnabled,
+            startMinimized: nextMinimized,
+          };
+        }
         let persisted;
-        await setSettings((latest) => {
-          persisted = applySettingsPatch(latest, patch, dataRef.current.folderPath);
-          return persisted;
-        });
+        try {
+          await setSettings((latest) => {
+            persisted = applySettingsPatch(latest, effectivePatch, dataRef.current.folderPath);
+            return persisted;
+          });
+        } catch (settingsErr) {
+          if (updatedAutostart) {
+            await setAutostartConfig({
+              enabled: Boolean(snapshot.baseline.startWithWindows),
+              minimized: Boolean(snapshot.baseline.startMinimized),
+            }).catch(() => {});
+          }
+          throw settingsErr;
+        }
         if (!alive.current) return true;
+        if (updatedAutostart) {
+          autostartStatusRef.current = updatedAutostart;
+          setAutostartStatus(updatedAutostart);
+        }
         if ('uiLanguage' in patch) {
           await setUiLanguage(persisted?.uiLanguage);
         }
-        const baseline = projectSettings(persisted);
+        const baseline = withAutostartBaseline(
+          projectSettings(persisted),
+          updatedAutostart || autostartStatusRef.current,
+        );
         const nextState = { baseline, draft: baseline };
         stateRef.current = nextState;
         setState(nextState);
         setSessionOtherPlayer(getDetectedOtherPlayerOption(baseline.playerConfig));
         setNoticeKey('config.messages.saved');
+        if (('backupEnabled' in patch || 'backupFrequency' in patch) && persisted?.backup?.enabled) {
+          void runScheduledBackupIfDue()
+            .then((result) => {
+              if (alive.current && result?.status === 'created') {
+                void loadBackupsList();
+              }
+            })
+            .catch(() => {});
+        }
         return true;
       } catch {
         if (alive.current) setError(t('config.messages.saveError'));
@@ -300,7 +506,7 @@ const Configuration = () => {
       }
     })();
     return savePromise.current;
-  }, [setSettings, t]);
+  }, [setSettings, t, loadBackupsList]);
 
   const guardRef = useRef(null);
   guardRef.current = {
@@ -308,7 +514,13 @@ const Configuration = () => {
     save,
     discard,
     setExitPending,
-    isBusy: () => busy || showFansubModal || showClearModal || showExportModal,
+    isBusy: () =>
+      busy ||
+      showFansubModal ||
+      showClearModal ||
+      showExportModal ||
+      Boolean(restoreInspection) ||
+      Boolean(deleteBackupTarget),
   };
   useEffect(() => registerConfigGuard({
     blocksNavigation: (nextLocation) => !isConfigPath(nextLocation.pathname),
@@ -447,6 +659,176 @@ const Configuration = () => {
   };
   const librarySeriesCount = Object.keys(data.myAnimes || {}).length;
   const exportSummary = useMemo(() => summarizeMalExportableAnimes(data.myAnimes), [data.myAnimes]);
+  const latestAutoBackup = useMemo(
+    () => backups.find((item) => item.reason === 'auto') || null,
+    [backups],
+  );
+  const autoRetentionCap = getAutoRetentionLimit(draft.backupFrequency);
+
+  const handleSaveBackupFile = async () => {
+    if (disabled || exportingBackupRef.current) return;
+    exportingBackupRef.current = true;
+    setIsExportingBackup(true);
+    setBackupFeedback(null);
+    try {
+      await flushPendingWrites?.().catch(() => {});
+      const result = await exportBackupFile();
+      if (!alive.current || !result) return;
+      setBackupFeedback({
+        tone: 'success',
+        key: 'config.data.backups.saveSuccess',
+        params: { path: formatDisplayPath(result.path) },
+      });
+    } catch (saveErr) {
+      if (alive.current) {
+        setBackupFeedback({
+          tone: 'error',
+          key: getBackupErrorKey(saveErr),
+        });
+      }
+    } finally {
+      exportingBackupRef.current = false;
+      if (alive.current) setIsExportingBackup(false);
+    }
+  };
+
+  const handlePickBackupFile = async (allowOnLoadError = false) => {
+    const isBlocked = allowOnLoadError ? recoveryDisabled : disabled;
+    if (isBlocked || pickingBackupRef.current) return;
+    pickingBackupRef.current = true;
+    setIsPickingBackup(true);
+    setBackupFeedback(null);
+    setRestoreModalErrorKey('');
+    try {
+      const inspection = await pickAndInspectBackupFile();
+      if (!alive.current || !inspection) return;
+      setRestoreInspection(inspection);
+    } catch (pickErr) {
+      if (alive.current) {
+        setBackupFeedback({
+          tone: 'error',
+          key: getBackupErrorKey(pickErr),
+        });
+      }
+    } finally {
+      pickingBackupRef.current = false;
+      if (alive.current) setIsPickingBackup(false);
+    }
+  };
+
+  const handleInspectLocalBackup = async (backupId) => {
+    if (disabled || !backupId || inspectingBackupRef.current) return;
+    inspectingBackupRef.current = true;
+    setIsInspectingBackupId(backupId);
+    setBackupFeedback(null);
+    setRestoreModalErrorKey('');
+    try {
+      const inspection = await inspectLocalBackup(backupId);
+      if (!alive.current) return;
+      setRestoreInspection(inspection);
+    } catch (inspectErr) {
+      if (alive.current) {
+        setBackupFeedback({
+          tone: 'error',
+          key: getBackupErrorKey(inspectErr),
+        });
+      }
+    } finally {
+      inspectingBackupRef.current = false;
+      if (alive.current) setIsInspectingBackupId('');
+    }
+  };
+
+  const handleOpenBackupsFolder = async () => {
+    if (disabled) return;
+    try {
+      await openBackupsFolder();
+    } catch (openErr) {
+      if (alive.current) {
+        setBackupFeedback({
+          tone: 'error',
+          key: getBackupErrorKey(openErr),
+        });
+      }
+    }
+  };
+
+  const handleConfirmRestoreBackup = async () => {
+    if (
+      !restoreInspection ||
+      restoringBackupRef.current ||
+      typeof restoreFromBackup !== 'function'
+    ) {
+      return;
+    }
+    const source =
+      restoreInspection.source === 'external'
+        ? { kind: 'external', path: restoreInspection.filePath }
+        : { kind: 'local', backupId: restoreInspection.backupId };
+
+    restoringBackupRef.current = true;
+    setIsRestoringBackup(true);
+    setRestoreModalErrorKey('');
+    try {
+      const result = await restoreFromBackup(source);
+      if (!alive.current) return;
+      const restoredSettings =
+        result?.restoredSettings ?? getLatestStoreSnapshot?.()?.settings ?? dataRef.current.settings;
+      const restoredBaseline = projectSettings(restoredSettings);
+      const nextState = { baseline: restoredBaseline, draft: restoredBaseline };
+      stateRef.current = nextState;
+      setState(nextState);
+      setSessionOtherPlayer(getDetectedOtherPlayerOption(restoredBaseline.playerConfig));
+      setPlayerHintKey('');
+      setNewCriterionName('');
+      setError('');
+      setNoticeKey('');
+      setRestoreInspection(null);
+      setRestoreModalErrorKey('');
+      const count = result?.summary?.seriesCount ?? 0;
+      const missingFolder = Boolean(result?.restoredFolderPath && !result?.folderPathExists);
+      setBackupFeedback({
+        tone: missingFolder ? 'warning' : 'success',
+        key: missingFolder
+          ? 'config.data.backups.restoreSuccessWithMissingFolder'
+          : 'config.data.backups.restoreSuccess',
+        params: missingFolder
+          ? { count, path: formatDisplayPath(result.restoredFolderPath) }
+          : { count },
+      });
+      void loadBackupsList();
+    } catch (restoreErr) {
+      if (alive.current) {
+        setRestoreModalErrorKey(getBackupErrorKey(restoreErr));
+      }
+    } finally {
+      restoringBackupRef.current = false;
+      if (alive.current) setIsRestoringBackup(false);
+    }
+  };
+
+  const handleConfirmDeleteBackup = async () => {
+    if (!deleteBackupTarget || deletingBackupRef.current) return;
+    deletingBackupRef.current = true;
+    setIsDeletingBackup(true);
+    try {
+      await deleteLocalBackup(deleteBackupTarget.id);
+      if (!alive.current) return;
+      setDeleteBackupTarget(null);
+      void loadBackupsList();
+    } catch (delErr) {
+      if (alive.current) {
+        setDeleteBackupTarget(null);
+        setBackupFeedback({
+          tone: 'error',
+          key: getBackupErrorKey(delErr),
+        });
+      }
+    } finally {
+      deletingBackupRef.current = false;
+      if (alive.current) setIsDeletingBackup(false);
+    }
+  };
 
   const handleOpenExportModal = () => {
     if (disabled || exportSummary.totalCount === 0) return;
@@ -578,9 +960,10 @@ const Configuration = () => {
       }
       if (!alive.current) return;
 
+      const displayExportPath = formatDisplayPath(response.path);
       const savedText = t('config.data.exportSavedBase', {
         count: plan.exportedCount,
-        path: response.path,
+        path: displayExportPath,
       });
       const savedMessage = plan.skippedCount > 0
         ? t('config.data.exportSavedWithSkippedSummary', {
@@ -592,7 +975,7 @@ const Configuration = () => {
       setExportSavedResult({
         exportedCount: plan.exportedCount,
         skippedCount: plan.skippedCount,
-        path: response.path,
+        path: displayExportPath,
       });
       setExportFeedback({ tone: 'success', message: savedMessage });
     } catch (exportErr) {
@@ -622,6 +1005,20 @@ const Configuration = () => {
         <div className={styles.error} role="alert">
           <span>{t('config.loadError')}</span>
           <button type="button" className={styles.btnGhost} onClick={reloadStore}>{t('config.retryLoad')}</button>
+          <button
+            type="button"
+            className={styles.btnSecondary}
+            onClick={() => void handlePickBackupFile(true)}
+            disabled={recoveryDisabled}
+            aria-busy={isPickingBackup ? 'true' : undefined}
+          >
+            <RevertIcon size={16} aria-hidden="true" />
+            <span>
+              {isPickingBackup
+                ? t('config.data.backups.pickingFileButton')
+                : t('config.data.backups.restoreFileButton')}
+            </span>
+          </button>
         </div>
       )}
       {!guard.ready && (
@@ -643,6 +1040,16 @@ const Configuration = () => {
         </div>
       )}
       {notice && <p className={styles.notice} role="status">{notice}</p>}
+      {backupFeedback && (section.key !== 'data' || loadError) && (
+        <p
+          className={styles.backupFeedback}
+          data-placement="top"
+          data-tone={backupFeedback.tone}
+          role={backupFeedback.tone === 'error' ? 'alert' : 'status'}
+        >
+          {t(backupFeedback.key, backupFeedback.params)}
+        </p>
+      )}
 
       <div className={styles.workspace}>
         <aside className={styles.sidebarCol}>
@@ -1003,6 +1410,53 @@ const Configuration = () => {
                       ]}
                     />
                   </SettingRow>
+
+                  <SettingsSwitch
+                    id="start-with-windows"
+                    title={t('config.general.startWithWindowsTitle')}
+                    description={
+                      autostartStatus?.disabledBySystem
+                        ? t('config.general.autostartDisabledBySystem')
+                        : t('config.general.startWithWindowsDesc')
+                    }
+                    descriptionTone={autostartStatus?.disabledBySystem ? 'warn' : 'default'}
+                    checked={draft.startWithWindows}
+                    onChange={(value) => change('startWithWindows', value)}
+                  />
+
+                  {draft.startWithWindows && (
+                    <div className={styles.subGroup}>
+                      <SettingsSwitch
+                        id="start-minimized"
+                        title={t('config.general.startMinimizedTitle')}
+                        description={t('config.general.startMinimizedDesc')}
+                        checked={draft.startMinimized}
+                        onChange={(value) => change('startMinimized', value)}
+                      />
+                    </div>
+                  )}
+                </SettingsGroup>
+
+                <SettingsGroup title={t('config.general.cardIntegrations')}>
+                  <SettingsSwitch
+                    id="discord-rpc-enabled"
+                    title={t('config.general.discordRpcTitle')}
+                    description={t('config.general.discordRpcDesc')}
+                    checked={draft.discordRpcEnabled}
+                    onChange={(value) => change('discordRpcEnabled', value)}
+                  />
+
+                  {draft.discordRpcEnabled && (
+                    <div className={styles.subGroup}>
+                      <SettingsSwitch
+                        id="discord-rpc-privacy"
+                        title={t('config.general.discordRpcPrivacyTitle')}
+                        description={t('config.general.discordRpcPrivacyDesc')}
+                        checked={draft.discordRpcPrivacyMode}
+                        onChange={(value) => change('discordRpcPrivacyMode', value)}
+                      />
+                    </div>
+                  )}
                 </SettingsGroup>
               </>
             )}
@@ -1019,7 +1473,7 @@ const Configuration = () => {
                     <div className={styles.stripLead}>
                       <FolderIcon size={16} className={styles.pathIcon} aria-hidden="true" />
                       <span className={styles.pathValue} data-empty={hasFolder ? 'false' : 'true'}>
-                        {data.folderPath || t('config.library.noFolder')}
+                        {formatDisplayPath(data.folderPath) || t('config.library.noFolder')}
                       </span>
                     </div>
                     <button type="button" className={styles.btnSecondary} onClick={changeFolder}>
@@ -1112,7 +1566,7 @@ const Configuration = () => {
                   <div className={styles.playerBox}>
                     <div className={styles.monoStrip}>
                       <span className={styles.pathValue} data-empty={hasPlayer ? 'false' : 'true'}>
-                        {draft.playerConfig?.executablePath || t('config.playback.noExecutable')}
+                        {formatDisplayPath(draft.playerConfig?.executablePath) || t('config.playback.noExecutable')}
                       </span>
                     </div>
                     <div className={styles.buttonRow}>
@@ -1249,14 +1703,14 @@ const Configuration = () => {
 
                 <SettingsGroup title={t('config.playback.barContentTitle')}>
                   <SettingsSwitch
-                    id="playback-status-bar-hidden"
-                    title={t('config.playback.hideBarTitle')}
-                    description={t('config.playback.hideBarDesc')}
-                    checked={draft.playbackStatusBarHidden}
-                    onChange={(value) => change('playbackStatusBarHidden', value)}
+                    id="playback-status-bar-visible"
+                    title={t('config.playback.showBarTitle')}
+                    description={t('config.playback.showBarDesc')}
+                    checked={!draft.playbackStatusBarHidden}
+                    onChange={(show) => change('playbackStatusBarHidden', !show)}
                   />
                   {!draft.playbackStatusBarHidden && (
-                    <>
+                    <div className={styles.subGroup}>
                       {[
                         ['showNotes', t('config.playback.barShowNotesTitle'), t('config.playback.barShowNotesDesc')],
                         ['showHistory', t('config.playback.barShowHistoryTitle'), t('config.playback.barShowHistoryDesc')],
@@ -1272,7 +1726,7 @@ const Configuration = () => {
                           onChange={(value) => change(key, value)}
                         />
                       ))}
-                    </>
+                    </div>
                   )}
                 </SettingsGroup>
               </>
@@ -1486,6 +1940,7 @@ const Configuration = () => {
                         <input
                           id="new-criterion"
                           className={styles.textInput}
+                          placeholder={t('config.diary.newCriterionPlaceholder')}
                           value={newCriterionName}
                           onChange={(event) => setNewCriterionName(event.target.value)}
                           onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addCriterion(); } }}
@@ -1518,8 +1973,200 @@ const Configuration = () => {
                     </div>
                     <div className={styles.dataMetric}>
                       <span className={styles.statLabel}>{t('config.data.folderMetricLabel')}</span>
-                      <span className={styles.statPath}>{data.folderPath || t('config.library.noFolder')}</span>
+                      <span className={styles.statPath}>
+                        {formatDisplayPath(data.folderPath) || t('config.library.noFolder')}
+                      </span>
                     </div>
+                  </div>
+                </SettingsGroup>
+
+                <SettingsGroup
+                  title={t('config.data.backups.title')}
+                  description={t('config.data.backups.description')}
+                >
+                  <SettingsSwitch
+                    id="backup-auto-enabled"
+                    title={t('config.data.backups.autoEnabledTitle')}
+                    description={t('config.data.backups.autoEnabledDesc')}
+                    checked={draft.backupEnabled}
+                    onChange={(value) => change('backupEnabled', value)}
+                  />
+                  {!draft.backupEnabled && (
+                    <p className={styles.groupFootNote}>{t('config.data.backups.autoDisabledNote')}</p>
+                  )}
+
+                  {draft.backupEnabled && (
+                    <SettingRow
+                      id="backup-frequency"
+                      labelId="backup-frequency-label"
+                      title={t('config.data.backups.frequencyTitle')}
+                      description={t('config.data.backups.frequencyDesc')}
+                      note={
+                        <>
+                          {t('config.data.backups.retentionNote', {
+                            count: autoRetentionCap,
+                            safety: BACKUP_RETENTION.safety,
+                          })}
+                          {latestAutoBackup
+                            ? ` · ${t('config.data.backups.lastAutoNote', {
+                                date: formatBackupTimestamp(latestAutoBackup.createdAt, i18n.language),
+                              })}`
+                            : ''}
+                        </>
+                      }
+                    >
+                      <SettingsSegmented
+                        id="backup-frequency"
+                        value={draft.backupFrequency}
+                        onChange={(value) => change('backupFrequency', value)}
+                        options={[
+                          { value: 'weekly', label: t('config.data.backups.frequencyWeekly') },
+                          { value: 'monthly', label: t('config.data.backups.frequencyMonthly') },
+                        ]}
+                      />
+                    </SettingRow>
+                  )}
+
+                  <div className={styles.backupSubSection}>
+                    <h4 className={styles.backupSubTitle}>
+                      {t('config.data.backups.manualSectionTitle')}
+                    </h4>
+                    <div className={styles.backupActionsRow}>
+                      <button
+                        type="button"
+                        className={styles.btnSecondary}
+                        onClick={() => void handleSaveBackupFile()}
+                        disabled={disabled}
+                        aria-busy={isExportingBackup ? 'true' : undefined}
+                      >
+                        <SaveIcon size={16} aria-hidden="true" />
+                        <span>
+                          {isExportingBackup
+                            ? t('config.data.backups.savingBackupButton')
+                            : t('config.data.backups.saveBackupButton')}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.btnGhost}
+                        onClick={() => void handlePickBackupFile()}
+                        disabled={disabled}
+                        aria-busy={isPickingBackup ? 'true' : undefined}
+                      >
+                        <RevertIcon size={16} aria-hidden="true" />
+                        <span>
+                          {isPickingBackup
+                            ? t('config.data.backups.pickingFileButton')
+                            : t('config.data.backups.restoreFileButton')}
+                        </span>
+                      </button>
+                      <Tooltip content={t('config.data.backups.openFolderTooltip')}>
+                        <button
+                          type="button"
+                          className={styles.btnGhost}
+                          onClick={() => void handleOpenBackupsFolder()}
+                          disabled={disabled}
+                        >
+                          <FolderIcon size={16} aria-hidden="true" />
+                          <span>{t('config.data.backups.openFolderButton')}</span>
+                        </button>
+                      </Tooltip>
+                    </div>
+
+                    {backupFeedback && section.key === 'data' && !loadError && (
+                      <p
+                        className={styles.backupFeedback}
+                        data-tone={backupFeedback.tone}
+                        role={backupFeedback.tone === 'error' ? 'alert' : 'status'}
+                      >
+                        {t(backupFeedback.key, backupFeedback.params)}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className={styles.backupListWrap}>
+                    <div className={styles.backupListHeader}>
+                      <h4 className={styles.backupListTitle}>{t('config.data.backups.listTitle')}</h4>
+                      {backups.length > 0 && (
+                        <span className={styles.backupListCount}>{backups.length}</span>
+                      )}
+                    </div>
+
+                    {backupsLoading && backups.length === 0 ? (
+                      <p className={styles.backupListEmpty}>{t('config.data.backups.listLoading')}</p>
+                    ) : backupsErrorKey ? (
+                      <div className={styles.backupListError} role="status">
+                        <span>{t(backupsErrorKey)}</span>
+                        <button
+                          type="button"
+                          className={styles.btnGhost}
+                          onClick={() => void loadBackupsList()}
+                          disabled={backupsLoading}
+                        >
+                          {t('config.data.backups.listRetry')}
+                        </button>
+                      </div>
+                    ) : backups.length === 0 ? (
+                      <p className={styles.backupListEmpty}>
+                        {draft.backupEnabled
+                          ? t('config.data.backups.listEmptyAuto')
+                          : t('config.data.backups.listEmptyManual')}
+                      </p>
+                    ) : (
+                      <ul className={styles.backupList}>
+                        {backups.map((item) => {
+                          const formattedDate = formatBackupTimestamp(item.createdAt, i18n.language);
+                          const reasonLabel = t(`config.data.backups.reasons.${item.reason}`);
+                          return (
+                            <li key={item.id} className={styles.backupRow}>
+                              <div className={styles.backupRowInfo}>
+                                <div className={styles.backupRowPrimary}>
+                                  <span className={styles.backupDate}>{formattedDate}</span>
+                                  <span className={styles.backupReasonBadge} data-reason={item.reason}>
+                                    {reasonLabel}
+                                  </span>
+                                </div>
+                                <span className={styles.backupRowMeta}>
+                                  {t('config.data.backups.seriesCount', {
+                                    count: item.summary?.seriesCount ?? 0,
+                                  })}{' '}
+                                  · {formatBackupBytes(item.sizeBytes)}
+                                </span>
+                              </div>
+                              <div className={styles.backupRowActions}>
+                                <button
+                                  type="button"
+                                  className={styles.btnGhost}
+                                  aria-label={t('config.data.backups.restoreRowAria', {
+                                    date: formattedDate,
+                                    reason: reasonLabel,
+                                  })}
+                                  onClick={() => void handleInspectLocalBackup(item.id)}
+                                  disabled={disabled}
+                                  aria-busy={isInspectingBackupId === item.id ? 'true' : undefined}
+                                >
+                                  {t('config.data.backups.restoreRowButton')}
+                                </button>
+                                <Tooltip content={t('config.data.backups.deleteRowTooltip')}>
+                                  <button
+                                    type="button"
+                                    className={styles.iconActionBtn}
+                                    aria-label={t('config.data.backups.deleteRowAria', {
+                                      date: formattedDate,
+                                      reason: reasonLabel,
+                                    })}
+                                    onClick={() => setDeleteBackupTarget(item)}
+                                    disabled={disabled}
+                                  >
+                                    <TrashIcon size={15} aria-hidden="true" />
+                                  </button>
+                                </Tooltip>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
                   </div>
                 </SettingsGroup>
 
@@ -1703,6 +2350,37 @@ const Configuration = () => {
           isLoading={isClearing}
           variant="danger"
           confirmLabel={t('config.data.clearModalConfirm')}
+          cancelLabel={t('common.cancel')}
+        />
+      )}
+
+      <BackupRestoreModal
+        isOpen={Boolean(restoreInspection)}
+        inspection={restoreInspection}
+        isRestoring={isRestoringBackup}
+        restoreError={restoreModalErrorKey ? t(restoreModalErrorKey) : ''}
+        onConfirm={() => void handleConfirmRestoreBackup()}
+        onClose={() => {
+          if (!isRestoringBackup) {
+            setRestoreInspection(null);
+            setRestoreModalErrorKey('');
+          }
+        }}
+      />
+
+      {deleteBackupTarget && (
+        <ConfirmModal
+          title={t('config.data.backups.deleteModalTitle')}
+          message={t('config.data.backups.deleteModalMessage', {
+            name: deleteBackupTarget.fileName,
+          })}
+          onConfirm={() => void handleConfirmDeleteBackup()}
+          onCancel={() => {
+            if (!isDeletingBackup) setDeleteBackupTarget(null);
+          }}
+          isLoading={isDeletingBackup}
+          variant="danger"
+          confirmLabel={t('config.data.backups.deleteModalConfirm')}
           cancelLabel={t('common.cancel')}
         />
       )}

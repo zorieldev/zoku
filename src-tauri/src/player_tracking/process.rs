@@ -143,6 +143,40 @@ impl ProcessIdentity {
         }
     }
 
+    pub fn request_graceful_close(&self) -> bool {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::{
+                Foundation::CloseHandle,
+                System::Threading::{
+                    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+                },
+            };
+            let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, self.pid) };
+            if handle.is_null() {
+                return false;
+            }
+            let mut creation = unsafe { std::mem::zeroed() };
+            let mut exit = unsafe { std::mem::zeroed() };
+            let mut kernel = unsafe { std::mem::zeroed() };
+            let mut user = unsafe { std::mem::zeroed() };
+            let ok = unsafe {
+                GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user)
+            } != 0;
+            unsafe { CloseHandle(handle) };
+            let same = (((creation.dwHighDateTime as u64) << 32) | creation.dwLowDateTime as u64)
+                == self.creation;
+            if !ok || !same {
+                return false;
+            }
+            post_wm_close_to_pid(self.pid)
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
     pub fn terminate(&self) -> bool {
         // Reabrir con permisos de terminación debe seguir coincidiendo con la identidad del proceso retenido.
         #[cfg(windows)]
@@ -189,6 +223,48 @@ impl Drop for ProcessIdentity {
     fn drop(&mut self) {
         unsafe { windows_sys::Win32::Foundation::CloseHandle(self.handle as _) };
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn post_wm_close_to_pid(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindow, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, GW_OWNER,
+        WM_CLOSE,
+    };
+
+    struct EnumCloseState {
+        target_pid: u32,
+        posted: bool,
+    }
+
+    unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let state = &mut *(lparam as *mut EnumCloseState);
+        let mut window_pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut window_pid);
+        if window_pid == state.target_pid
+            && IsWindowVisible(hwnd) != 0
+            && GetWindow(hwnd, GW_OWNER).is_null()
+            && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0
+        {
+            state.posted = true;
+        }
+        1
+    }
+
+    let mut state = EnumCloseState {
+        target_pid: pid,
+        posted: false,
+    };
+    unsafe {
+        EnumWindows(Some(enum_window_proc), (&mut state as *mut EnumCloseState) as LPARAM);
+    }
+    state.posted
+}
+
+#[cfg(not(windows))]
+pub(crate) fn post_wm_close_to_pid(_pid: u32) -> bool {
+    false
 }
 
 pub(super) fn same_path(left: &Path, right: &Path) -> bool {

@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { NavLink } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import ActivityCenter from './ActivityCenter';
+import Tooltip from '../ui/Tooltip';
 import { preloadRoute } from '../../utils/lazyPages';
 import styles from './Sidebar.module.css';
 import {
@@ -46,27 +47,29 @@ function SidebarNavItem({ item, label, activeSection }) {
 
   return (
     <li className={styles.navItem}>
-      <NavLink
-        to={item.path}
-        end={item.end}
-        state={{ fromSidebar: true }}
-        onPointerEnter={() => preloadRoute(item.path)}
-        onFocus={() => preloadRoute(item.path)}
-        className={({ isActive, isPending }) =>
-          [
-            styles.navLink,
-            (isActive || isPending || matchesActiveSection) && styles.active,
-            !isActive && !isPending && matchesActiveSection && styles.activeSection,
-          ]
-            .filter(Boolean)
-            .join(' ')
-        }
-        aria-label={label}
-      >
-        <span className={styles.iconWrap} aria-hidden="true">
-          <Icon size={24} strokeWidth={1.85} />
-        </span>
-      </NavLink>
+      <Tooltip content={label} position="right">
+        <NavLink
+          to={item.path}
+          end={item.end}
+          state={{ fromSidebar: true }}
+          onPointerEnter={() => preloadRoute(item.path)}
+          onFocus={() => preloadRoute(item.path)}
+          className={({ isActive, isPending }) =>
+            [
+              styles.navLink,
+              (isActive || isPending || matchesActiveSection) && styles.active,
+              !isActive && !isPending && matchesActiveSection && styles.activeSection,
+            ]
+              .filter(Boolean)
+              .join(' ')
+          }
+          aria-label={label}
+        >
+          <span className={styles.iconWrap} aria-hidden="true">
+            <Icon size={24} strokeWidth={1.85} />
+          </span>
+        </NavLink>
+      </Tooltip>
     </li>
   );
 }

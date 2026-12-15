@@ -62,21 +62,33 @@ export function useDeleteEpisodes({
       return;
     }
     const normalizedEpisodes = [...new Set((episodeNumbers || []).filter(Number.isFinite))].sort((a, b) => a - b);
+    const allowedPaths = Array.isArray(options.filePaths) && options.filePaths.length > 0
+      ? new Set(options.filePaths.map(normalizeTrackedPath).filter(Boolean))
+      : null;
+    const matchedEpisodesSet = new Set();
     const selectFiles = (entries) => {
       const seen = new Set();
       return (entries || []).filter((entry) => options.mode === 'all' || normalizedEpisodes.includes(entry.epNum))
-        .flatMap((entry) => entry.files || []).filter((file) => {
-          const path = normalizeTrackedPath(file.path);
-          if (!path || !isVideoFileName(file.path) || file.isDownloading || seen.has(path)) return false;
-          seen.add(path);
-          return true;
-        });
+        .flatMap((entry) =>
+          (entry.files || []).filter((file) => {
+            const path = normalizeTrackedPath(file.path);
+            if (!path || !isVideoFileName(file.path) || file.isDownloading || seen.has(path)) return false;
+            if (allowedPaths && !allowedPaths.has(path)) return false;
+            seen.add(path);
+            matchedEpisodesSet.add(entry.epNum);
+            return true;
+          }),
+        );
     };
     const filesToDelete = selectFiles(deletableEpisodeEntries).map((file) => ({ ...file }));
     if (!filesToDelete.length) {
       showInfoModal(i18n.t('pages.deleteEpisodes.noFilesTitle'), i18n.t('pages.deleteEpisodes.noFilesMessage'));
       return;
     }
+    const targetEpisodes =
+      matchedEpisodesSet.size > 0
+        ? [...matchedEpisodesSet].filter(Number.isFinite).sort((a, b) => a - b)
+        : normalizedEpisodes;
     const signature = (files) => files.map((file) => normalizeTrackedPath(file.path)).sort().join('\n');
     const fileSignature = signature(filesToDelete);
     const scope = { key: scopeKey, revision: scopeRef.current.revision, request: ++requestRef.current };
@@ -90,6 +102,7 @@ export function useDeleteEpisodes({
       latestRef.current.isLibraryAvailable(folderPath);
     const hasSubfolder = Boolean(linkedFolder?.physicalPath && !linkedFolder?.isRootFile);
     const isAllMode = options.mode === 'all';
+    const isSingleCopyMode = Boolean(allowedPaths && allowedPaths.size === 1 && targetEpisodes.length === 1);
     const calculatedStatus = anime ? calculateUserStatus(anime) : null;
     const activeStatusLabel = calculatedStatus && !['COMPLETED', 'DROPPED'].includes(calculatedStatus)
       ? (STATUS_LABELS.has(calculatedStatus) ? i18n.t(`pages.animeDetails.sidebar.statuses.${calculatedStatus}`) : i18n.t('pages.deleteEpisodes.inProgressFallback'))
@@ -102,9 +115,11 @@ export function useDeleteEpisodes({
       _deleteRequest: scope.request,
       title: isAllMode
         ? i18n.t('pages.deleteEpisodes.titleAll')
-        : normalizedEpisodes.length === 1
-          ? i18n.t('pages.deleteEpisodes.titleSingle', { ep: normalizedEpisodes[0] })
-          : i18n.t('pages.deleteEpisodes.titlePlural', { count: normalizedEpisodes.length }),
+        : isSingleCopyMode
+          ? i18n.t('pages.deleteEpisodes.titleSingleCopy', { ep: targetEpisodes[0] })
+          : targetEpisodes.length === 1
+            ? i18n.t('pages.deleteEpisodes.titleSingle', { ep: targetEpisodes[0] })
+            : i18n.t('pages.deleteEpisodes.titlePlural', { count: targetEpisodes.length }),
       warningBanner: activeStatusLabel ? i18n.t('pages.deleteEpisodes.inProgressWarning', { status: activeStatusLabel }) : null,
       kicker: i18n.t(deleteToTrash ? 'pages.deleteEpisodes.kickerTrash' : 'pages.deleteEpisodes.kickerPerm'),
       message: i18n.t('pages.deleteEpisodes.message', {
@@ -172,8 +187,12 @@ export function useDeleteEpisodes({
             if (rescan == null || getRemainingTrackedFiles(rescan, filesToDelete).length) { setConfirmModal(null); showInfoModal(i18n.t('pages.deleteEpisodes.verifyTitle'), i18n.t('pages.deleteEpisodes.unlinkVerifyMsg')); return; }
             remainingAnimeFiles = getRemainingAnimeFiles(rescan, animeFilesDataFiles, linkedFolder, anime);
           }
+          let emptyFolderCleanupResult = null;
           if (!remainingAnimeFiles.length && hasSubfolder && unlinked) {
-            await deleteEmptyFolder(linkedFolder.physicalPath, folderPath, { toTrash: deleteToTrash });
+            emptyFolderCleanupResult = await deleteEmptyFolder(linkedFolder.physicalPath, folderPath, {
+              toTrash: deleteToTrash,
+              allowSubtitleResiduals: true,
+            });
             if (!isCurrent()) return;
           }
           if (isAllMode && onAllEpisodesDeleted && !remainingAnimeFiles.some((file) => isVideoFileName(file.path) || file.isDownloading)) {
@@ -183,7 +202,14 @@ export function useDeleteEpisodes({
           }
           setConfirmModal(null);
           setSelectedDeleteEpisodes((prev) => prev.filter((ep) => !normalizedEpisodes.includes(ep)));
-          if (!remainingAnimeFiles.length) { closeDeleteSelectionMode(); showToast(i18n.t('pages.deleteEpisodes.noRemainingFiles'), 'info'); }
+          if (!remainingAnimeFiles.length) {
+            closeDeleteSelectionMode();
+            if (emptyFolderCleanupResult?.code === 'FOLDER_HAS_OTHER_FILES') {
+              showToast(i18n.t('pages.deleteEpisodes.folderKeptOtherFiles'), 'warn');
+            } else {
+              showToast(i18n.t('pages.deleteEpisodes.noRemainingFiles'), 'info');
+            }
+          }
           else showToast(i18n.t(deleteToTrash ? 'pages.deleteEpisodes.movedTrashToast' : 'pages.deleteEpisodes.deletedDiskToast', { count: result.deleted }), 'success');
         } catch {
           if (isCurrent()) { setConfirmModal(null); showInfoModal(i18n.t('pages.deleteEpisodes.deleteFailTitle'), i18n.t('pages.deleteEpisodes.deleteFailMsg')); }

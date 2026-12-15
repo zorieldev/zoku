@@ -443,7 +443,7 @@ function SafeRouterBridge({ onNavigateReady }) {
 }
 
 export function PlaybackProvider({ children }) {
-  const { data, setMyAnimes, recordActivityOpen, getActivityScopeToken } = useStore();
+  const { data, setMyAnimes, recordActivityOpen, getActivityScopeToken, registerDataRestore } = useStore();
   const { libraryAvailability } = useLibrary();
   const availabilityRef = useRef(libraryAvailability);
   availabilityRef.current = libraryAvailability;
@@ -492,6 +492,28 @@ export function PlaybackProvider({ children }) {
     telemetryStoreRef.current?.publish(null);
     setPlayingEp(null);
   }, []);
+
+  useEffect(
+    () =>
+      registerDataRestore?.(async () => {
+        if (launchRequestRef.current) launchRequestRef.current.cancelled = true;
+        sessionIdRef.current += 1;
+        const current = sessionRef.current;
+        sessionRef.current = null;
+        if (current?.controller) await current.controller.stop().catch(() => {});
+        else if (current?.trackingId) await stopPlayerTracking(current.trackingId).catch(() => {});
+        telemetryStoreRef.current?.publish(null);
+        setPlayingEp(null);
+        setFinishedPlayback(null);
+        setPlayerLaunchError(null);
+        manualEpisodeRevisions.current.clear();
+        return {
+          abort: () => {},
+          reload: async () => {},
+        };
+      }),
+    [registerDataRestore],
+  );
 
   const syncPlayingState = useCallback((session, statusOverride = null) => {
     const nextState = getPlayingEpState(session, statusOverride, dataRef.current);
@@ -1298,4 +1320,8 @@ export function usePlaybackContext() {
     throw new Error('usePlayback debe usarse dentro de PlaybackProvider');
   }
   return context;
+}
+
+export function useOptionalPlaybackContext() {
+  return useContext(PlaybackContext);
 }

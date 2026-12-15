@@ -7,11 +7,13 @@ import { useToast } from '../hooks/useToast';
 import { useSearchHistory } from '../hooks/useSearchHistory';
 import { useLibrary } from '../context/LibraryContext';
 import { searchAnime } from '../services/api';
+import { findAnimeFolderCandidates } from '../services/fileSystem';
 import DiscoverAnimeCard from '../components/anime/DiscoverAnimeCard';
 import SearchLocal from '../components/anime/SearchLocal';
 import { normalizeSearchText } from '../utils/searchText';
 import Pagination from '../components/ui/Pagination';
 import ConfirmModal from '../components/ui/ConfirmModal';
+import FolderLinkModal from '../components/ui/FolderLinkModal';
 import LoadingSpinner from '../components/ui/LoadingSpinner';
 import RetryPanel from '../components/ui/RetryPanel';
 import HudHeader from '../components/ui/HudHeader';
@@ -20,6 +22,8 @@ import { SearchIcon, CloseIcon, CompassIcon } from '../components/icons';
 import { buildStoredAnimeEntry, getPreferredAnimeTitle } from '../utils/animeEntry';
 import { useTitleLanguage } from '../hooks/useTitleLanguage';
 import { getAnimeProgressDetails } from '../utils/animeProgress';
+import { findFolderByIdentity, normalizeLibraryRoot } from '../utils/folderIdentity';
+import { acceptSuggestedFolder, rejectSuggestedFolder, isAvailableLinkFolder } from '../utils/linkingState';
 import styles from './Discover.module.css';
 
 const DISCOVER_TAB_META = [
@@ -71,7 +75,16 @@ function Discover() {
     setSearchState,
   } = useAnime();
   const { data, setMyAnimes } = useStore();
-  const { performSync } = useLibrary();
+  const { performSync, libraryAvailability = 'available' } = useLibrary();
+  const availableLocalFiles = useMemo(
+    () => (libraryAvailability === 'available' ? data?.localFiles || {} : {}),
+    [libraryAvailability, data?.localFiles],
+  );
+  const availabilityRef = useRef(null);
+  availabilityRef.current = {
+    availability: libraryAvailability,
+    root: normalizeLibraryRoot(data?.folderPath),
+  };
   const { showToast } = useToast();
   const linkLockRef = useRef(false);
   const linkRequestRef = useRef(0);
@@ -87,6 +100,8 @@ function Discover() {
   const isPop = navType === 'POP';
 
   const [confirmModal, setConfirmModal] = useState(null);
+  const [linkModal, setLinkModal] = useState(null);
+  const [folderSearch, setFolderSearch] = useState('');
 
   const activeTab = searchParams.get('tab') === 'catalog' ? 'catalog' : 'seasons';
 
@@ -442,6 +457,89 @@ function Discover() {
     };
   }, [seasonAnimeList, data?.myAnimes]);
 
+  const handleAcceptFolder = useCallback(
+    async (animeId, folderName, fallbackEntry) => {
+      if (linkLockRef.current) return;
+      linkLockRef.current = true;
+      setIsLinking(true);
+      try {
+        let accepted = false;
+        const nextMyAnimes = await setMyAnimes((prev, state) => {
+          const current = prev[animeId];
+          if (
+            !current ||
+            current.folderName !== fallbackEntry.folderName ||
+            current.linkedFolderKind !== fallbackEntry.linkedFolderKind ||
+            availabilityRef.current.availability !== 'available' ||
+            availabilityRef.current.root !== normalizeLibraryRoot(state?.folderPath) ||
+            !isAvailableLinkFolder(folderName, animeId, state?.localFiles, prev)
+          ) {
+            return prev;
+          }
+          accepted = true;
+          return {
+            ...prev,
+            [animeId]: acceptSuggestedFolder(
+              current,
+              findFolderByIdentity(state?.localFiles, folderName)?.[1],
+              { myAnimes: prev },
+            ),
+          };
+        }, { awaitSave: true });
+        if (!discoverMountedRef.current) return;
+        if (!accepted) {
+          setConfirmModal(null);
+          setLinkModal(null);
+          setFolderSearch('');
+          showToast(t('pages.discover.toastFolderUnavailable'), 'warn');
+          return;
+        }
+        setConfirmModal(null);
+        setLinkModal(null);
+        setFolderSearch('');
+        performSync(nextMyAnimes);
+        showToast(t('pages.discover.linkModalSuccess'), 'success');
+      } catch {
+        if (discoverMountedRef.current) {
+          showToast(t('pages.discover.toastFolderLinkError'), 'warn');
+        }
+      } finally {
+        linkLockRef.current = false;
+        if (discoverMountedRef.current) setIsLinking(false);
+      }
+    },
+    [performSync, setMyAnimes, showToast, t],
+  );
+
+  const handleRejectFolder = useCallback(
+    async (animeId, folderName) => {
+      setConfirmModal(null);
+      try {
+        const nextMyAnimes = await setMyAnimes((prev, state) => {
+          if (!prev[animeId]) return prev;
+          return {
+            ...prev,
+            [animeId]: rejectSuggestedFolder(
+              prev[animeId],
+              findFolderByIdentity(state?.localFiles, folderName)?.[1] || folderName,
+            ),
+          };
+        });
+        performSync(nextMyAnimes);
+      } catch {
+        showToast(t('pages.discover.toastFolderLinkError'), 'warn');
+      }
+    },
+    [performSync, setMyAnimes, showToast, t],
+  );
+
+  const filteredModalFolders = useMemo(() => {
+    const folders = linkModal?.folders || [];
+    if (!folderSearch.trim()) return folders;
+    const query = folderSearch.toLowerCase();
+    return folders.filter((folder) => (folder.folderName || folder.key || '').toLowerCase().includes(query));
+  }, [folderSearch, linkModal]);
+
   const handleToggleLibrary = async (anime, animeId) => {
     if (linkLockRef.current) return;
     const existing = data?.myAnimes?.[animeId];
@@ -507,20 +605,59 @@ function Discover() {
     setIsLinking(true);
     const requestId = ++linkRequestRef.current;
     const isCurrent = () => discoverMountedRef.current && requestId === linkRequestRef.current;
+    let addedEntry = null;
+    let latestMyAnimes = data?.myAnimes || {};
     try {
       const entry = buildStoredAnimeEntry(anime, { malId: animeId });
       let didAdd = false;
-      await setMyAnimes((prev) => {
+      const savedMyAnimes = await setMyAnimes((prev) => {
         if (!isCurrent() || prev[animeId]) return prev;
         didAdd = true;
         return { ...prev, [animeId]: entry };
       }, { awaitSave: true });
-      if (didAdd && isCurrent()) showToast(t('pages.discover.addedToast'), 'info');
+      if (savedMyAnimes && typeof savedMyAnimes === 'object') {
+        latestMyAnimes = savedMyAnimes;
+      }
+      if (didAdd && isCurrent()) {
+        addedEntry = entry;
+        showToast(t('pages.discover.addedToast'), 'info');
+      }
     } catch {
       if (isCurrent()) showToast(t('pages.discover.addErrorToast'), 'warn');
     } finally {
       linkLockRef.current = false;
       if (isCurrent()) setIsLinking(false);
+    }
+
+    if (addedEntry && isCurrent() && libraryAvailability === 'available') {
+      const candidates = (findAnimeFolderCandidates(addedEntry, availableLocalFiles, { onlyWithFiles: true }) || [])
+        .map(([key, folder]) => ({ key, ...folder }))
+        .filter((folder) =>
+          isAvailableLinkFolder(
+            folder.groupId || folder.key || folder.folderName,
+            animeId,
+            availableLocalFiles,
+            latestMyAnimes,
+          ),
+        );
+      if (candidates.length === 1) {
+        const folder = candidates[0];
+        const folderKey = folder.groupId || folder.key || folder.folderName;
+        setConfirmModal({
+          variant: 'primary',
+          badge: t('pages.discover.linkModalBadge'),
+          title: t('pages.discover.linkModalTitle'),
+          message: t('pages.discover.linkModalMessage', {
+            folder: folder.folderName || folder.key,
+            count: folder.files?.length || 0,
+          }),
+          confirmLabel: t('pages.discover.linkModalConfirm'),
+          onConfirm: () => handleAcceptFolder(animeId, folderKey, addedEntry),
+          onCancel: () => handleRejectFolder(animeId, folderKey),
+        });
+      } else if (candidates.length > 1) {
+        setLinkModal({ animeId, entry: addedEntry, folders: candidates });
+      }
     }
   };
 
@@ -534,7 +671,8 @@ function Discover() {
   const globalResultCount = globalPagination.total || globalAnimes.length;
 
   return (
-    <div className={styles.page}>
+    <>
+      <div className={styles.page}>
       <HudHeader
         title={activeTab === 'seasons' ? t('pages.discover.titleDiscover') : t('pages.discover.titleSearch')}
         kicker={
@@ -934,6 +1072,8 @@ function Discover() {
         </div>
       )}
 
+      </div>
+
       {confirmModal && (
         <ConfirmModal
           isOpen={true}
@@ -955,7 +1095,24 @@ function Discover() {
         />
       )}
 
-    </div>
+      {linkModal && (
+        <FolderLinkModal
+          isOpen={true}
+          isLoading={isLinking}
+          animeTitle={getPreferredAnimeTitle(linkModal.entry, titleLanguage, linkModal.entry?.title || '')}
+          folders={filteredModalFolders}
+          searchQuery={folderSearch}
+          onSearchChange={setFolderSearch}
+          onSelectFolder={(folderName) =>
+            handleAcceptFolder(linkModal.animeId, folderName, linkModal.entry)
+          }
+          onClose={() => {
+            setLinkModal(null);
+            setFolderSearch('');
+          }}
+        />
+      )}
+    </>
   );
 }
 

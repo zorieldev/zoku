@@ -39,6 +39,43 @@ pub(super) async fn replace_file<S: AsyncBufRead + AsyncWrite + Unpin>(
     Err("MPV command response unavailable".into())
 }
 
+pub(super) async fn quit_player<S: AsyncBufRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+) -> Result<(), String> {
+    let mut bytes = serde_json::to_vec(&json!({
+        "command": ["quit"], "request_id": 1
+    }))
+    .map_err(|_| "MPV command encoding failed")?;
+    bytes.push(b'\n');
+    stream
+        .write_all(&bytes)
+        .await
+        .map_err(|_| "MPV command write failed")?;
+    let _ = stream.flush().await;
+    let mut buffer = Vec::new();
+    for _ in 0..128 {
+        match read_frame(stream, &mut buffer).await {
+            Ok(Some(value)) => {
+                if value.get("request_id").and_then(Value::as_u64) == Some(1) {
+                    return if value.get("error").and_then(Value::as_str) == Some("success") {
+                        Ok(())
+                    } else {
+                        Err("MPV rejected the quit command".into())
+                    };
+                }
+            }
+            Ok(None) => return Ok(()),
+            Err(error)
+                if error == "MPV read failed" || error == "MPV incomplete message" =>
+            {
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn read_frame<R: AsyncBufRead + Unpin>(
     reader: &mut R,
     buffer: &mut Vec<u8>,
@@ -556,4 +593,52 @@ pub(super) async fn session(worker: &mut Worker) -> SessionEnd {
 #[cfg(not(windows))]
 pub(super) async fn session(_worker: &mut Worker) -> SessionEnd {
     SessionEnd::Retry { healthy: false }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quit_player;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn quit_player_writes_quit_and_accepts_success() {
+        let (client, mut server) = tokio::io::duplex(512);
+        let mut client = tokio::io::BufReader::new(client);
+
+        let server_task = tokio::spawn(async move {
+            let mut buf = [0u8; 128];
+            let n = server.read(&mut buf).await.unwrap();
+            let sent = std::str::from_utf8(&buf[..n]).unwrap().to_string();
+            server
+                .write_all(b"{\"request_id\":1,\"error\":\"success\"}\n")
+                .await
+                .unwrap();
+            sent
+        });
+
+        quit_player(&mut client).await.unwrap();
+        let sent = server_task.await.unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(sent.trim()).unwrap();
+        assert_eq!(parsed["command"], serde_json::json!(["quit"]));
+        assert_eq!(parsed["request_id"], 1);
+    }
+
+    #[tokio::test]
+    async fn quit_player_accepts_immediate_eof() {
+        let (client, mut server) = tokio::io::duplex(512);
+        let mut client = tokio::io::BufReader::new(client);
+
+        let server_task = tokio::spawn(async move {
+            let mut buf = [0u8; 128];
+            let n = server.read(&mut buf).await.unwrap();
+            let sent = std::str::from_utf8(&buf[..n]).unwrap().to_string();
+            drop(server);
+            sent
+        });
+
+        quit_player(&mut client).await.unwrap();
+        let sent = server_task.await.unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(sent.trim()).unwrap();
+        assert_eq!(parsed["command"], serde_json::json!(["quit"]));
+    }
 }

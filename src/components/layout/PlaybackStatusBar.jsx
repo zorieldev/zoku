@@ -18,7 +18,7 @@ import { useRatingDraft } from '../../hooks/useRatingDraft';
 import { ratingDraftValue, ratingDraftKey } from '../../services/ratingDrafts';
 import { useOptionalEditGuard } from '../core/SettingsExitGuard';
 import { normalizeRatingScore, getRatingCategoryId } from "../../utils/ratings";
-import { formatTime24h } from "../../utils/dateFormat";
+import { formatTime24h, getDateLocale } from "../../utils/dateFormat";
 import { normalizeComparablePath } from "../../services/fileSystem";
 import { ORPHAN_ANIME_ID } from "../../constants";
 import { CheckIcon, CloseIcon, ChevronDownIcon, StarIcon } from "../icons";
@@ -32,12 +32,12 @@ function formatEpisode(episodeNumber) {
   return Number.isFinite(num) ? String(num).padStart(2, "0") : "—";
 }
 
-function formatAiringDate(airingAt) {
+function formatAiringDate(airingAt, locale) {
   if (!airingAt) return null;
   const ms = Number(airingAt) * 1000;
   if (!Number.isFinite(ms)) return null;
   const date = new Date(ms);
-  return date.toLocaleDateString("es-AR", { day: "numeric", month: "short" });
+  return date.toLocaleDateString(getDateLocale(locale), { day: "numeric", month: "short" });
 }
 
 function SkipBackIcon() {
@@ -406,7 +406,7 @@ function QuickRatingPopover({ animeId, anime, titleLanguage, currentEpNumber, on
 }
 
 function PlaybackStatusBar({ presentationEpisode, exiting = false, focusTargetRef } = {}) {
-  const { t } = useTranslation();
+  const { t, i18n: uiI18n } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const { playingEp: livePlayingEp, playEpisode, showToast, closePlayback, toggleEpisodeWatched, getPlaybackIdentity } = usePlayback();
@@ -475,7 +475,7 @@ function PlaybackStatusBar({ presentationEpisode, exiting = false, focusTargetRe
 
   const nextAiring = anime?.nextAiringEpisode;
   const nextAiringEp = nextAiring?.episode ? Number(nextAiring.episode) : null;
-  const nextAiringDate = formatAiringDate(nextAiring?.airingAt);
+  const nextAiringDate = formatAiringDate(nextAiring?.airingAt, uiI18n.language);
 
   const currentEpRating = anime?.episodeRatings?.[epNumber];
   const currentScore = currentEpRating?.score != null ? Number(currentEpRating.score) : null;

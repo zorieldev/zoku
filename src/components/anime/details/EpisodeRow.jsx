@@ -1,9 +1,12 @@
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getRatingCategoryId } from '../../../utils/ratings';
-import { CheckIcon, DownloadIcon, FileIcon, PlayIcon, StarIcon } from '../../icons';
+import { normalizeComparablePath } from '../../../services/fileSystem';
+import { CheckIcon, DownloadIcon, FileIcon, PlayIcon, StarIcon, TrashIcon } from '../../icons';
 import { Tooltip } from '../../ui/Tooltip';
 import styles from './EpisodeRow.module.css';
+
+const EMPTY_FILES = [];
 
 export const EpisodeRow = memo(function EpisodeRow({
   epNum,
@@ -21,6 +24,8 @@ export const EpisodeRow = memo(function EpisodeRow({
   isPlaying,
   isSelected,
   canToggleDelete,
+  selectionMode = false,
+  onToggleSelect,
   isFinal,
   canRate,
   ratingScore,
@@ -35,9 +40,16 @@ export const EpisodeRow = memo(function EpisodeRow({
   onRateEpisode,
   onOpenTorrents,
   showRating = true,
+  duplicateFiles = EMPTY_FILES,
+  activeFilePath = null,
+  canDeleteFiles = false,
+  onDeleteEpisodeFile,
 }) {
   const { t } = useTranslation();
+  const copiesPanelId = useId();
+  const [copiesOpen, setCopiesOpen] = useState(false);
   const setCardRef = useCallback((node) => registerCard(epNum, node), [epNum, registerCard]);
+  const hasDuplicates = duplicateFiles.length > 1;
   const isWatched = statusType === 'tagWatched';
   const isDownloading = statusType === 'tagDownloading';
   const canOpenTorrents = hasFansub && !isPlayable && !isPlaying && matches.length > 0;
@@ -53,12 +65,13 @@ export const EpisodeRow = memo(function EpisodeRow({
       ? t('pages.animeDetails.episodes.status.tagAired')
       : translatedStatus || statusLabel || t('pages.animeDetails.episodes.status.unavailable'));
 
-  return (
+  const rowNode = (
     <div
-      ref={setCardRef}
+      ref={hasDuplicates ? undefined : setCardRef}
       data-episode-number={epNum}
       data-state={isPlaying ? 'playing' : statusType}
       data-selected={isSelected || undefined}
+      data-selection-mode={selectionMode && canToggleDelete ? 'true' : undefined}
       className={`${styles.row} ${isPlayable && !playbackDisabled ? styles.playable : ''} ${canToggleDelete ? styles.selectable : ''} ${isSelected ? styles.selected : ''}`}
       role="group"
       aria-label={localFileMode
@@ -73,6 +86,11 @@ export const EpisodeRow = memo(function EpisodeRow({
       onPointerUp={isInformational ? undefined : onPointerUp}
       onPointerCancel={isInformational ? undefined : onPointerUp}
       onClick={isInformational ? undefined : (event) => {
+        if (selectionMode && canToggleDelete) {
+          event.stopPropagation();
+          onToggleSelect?.(epNum, event.shiftKey);
+          return;
+        }
         if (isPlayable && !playbackDisabled) {
           onEpisodeClick(event, epNum, filePath, isPlayable);
         }
@@ -81,6 +99,10 @@ export const EpisodeRow = memo(function EpisodeRow({
         if (event.target !== event.currentTarget) return;
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
+          if (selectionMode && canToggleDelete) {
+            onToggleSelect?.(epNum, event.shiftKey);
+            return;
+          }
           if (isPlayable && !playbackDisabled) {
             onEpisodeClick(event, epNum, filePath, isPlayable);
           }
@@ -91,19 +113,45 @@ export const EpisodeRow = memo(function EpisodeRow({
         event.stopPropagation();
       }}
     >
+      {selectionMode && canToggleDelete && (
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={Boolean(isSelected)}
+          aria-label={t('pages.animeDetails.episodes.row.selectEpAria', { ep: epNum })}
+          className={styles.selectCheckbox}
+          data-checked={isSelected || undefined}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleSelect?.(epNum, event.shiftKey);
+          }}
+        >
+          {isSelected ? <CheckIcon size={12} strokeWidth={3} /> : null}
+        </button>
+      )}
+
       {isPlayable ? (
         <button
           type="button"
           className={`${styles.number} ${styles.numberButton}`}
           data-play-trigger
-          aria-label={localFileMode
-            ? epNum == null
-              ? t('pages.animeDetails.episodes.row.playFileAria', { name: fileName || t('pages.animeDetails.episodes.row.localFallback') })
-              : t('pages.animeDetails.episodes.row.playEpFileAria', { ep: epNum, name: fileName || t('pages.animeDetails.episodes.row.localFileFallback') })
-            : t('pages.animeDetails.episodes.row.playEpAria', { ep: epNum })}
+          aria-hidden={Boolean(selectionMode && canToggleDelete) || undefined}
+          tabIndex={selectionMode && canToggleDelete ? -1 : undefined}
+          aria-label={selectionMode && canToggleDelete
+            ? t('pages.animeDetails.episodes.row.selectEpAria', { ep: epNum })
+            : localFileMode
+              ? epNum == null
+                ? t('pages.animeDetails.episodes.row.playFileAria', { name: fileName || t('pages.animeDetails.episodes.row.localFallback') })
+                : t('pages.animeDetails.episodes.row.playEpFileAria', { ep: epNum, name: fileName || t('pages.animeDetails.episodes.row.localFileFallback') })
+              : t('pages.animeDetails.episodes.row.playEpAria', { ep: epNum })}
           disabled={playbackDisabled}
           onClick={(event) => {
             event.stopPropagation();
+            if (selectionMode && canToggleDelete) {
+              onToggleSelect?.(epNum, event.shiftKey);
+              return;
+            }
             if (!playbackDisabled) onEpisodeClick(event, epNum, filePath, isPlayable);
           }}
         >
@@ -148,6 +196,24 @@ export const EpisodeRow = memo(function EpisodeRow({
             <span className={styles.fileName} tabIndex={hasLocalFile ? 0 : undefined}>
               {localName}
             </span>
+          </Tooltip>
+        )}
+        {hasDuplicates && (
+          <Tooltip content={t('pages.animeDetails.episodes.row.copiesToggleTooltip', { count: duplicateFiles.length })}>
+            <button
+              type="button"
+              className={styles.copiesBadgeBtn}
+              aria-expanded={copiesOpen}
+              aria-controls={copiesOpen ? copiesPanelId : undefined}
+              aria-label={t('pages.animeDetails.episodes.row.copiesToggleAria', { count: duplicateFiles.length })}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                setCopiesOpen((prev) => !prev);
+              }}
+            >
+              {t('pages.animeDetails.episodes.row.copiesBadge', { count: duplicateFiles.length })}
+            </button>
           </Tooltip>
         )}
         {isFinal && <span className={styles.finalBadge}>{t('pages.animeDetails.episodes.row.finalBadge')}</span>}
@@ -201,6 +267,82 @@ export const EpisodeRow = memo(function EpisodeRow({
               <DownloadIcon size={14} />
             </button>
           </Tooltip>
+        </div>
+      )}
+    </div>
+  );
+
+  if (!hasDuplicates) {
+    return rowNode;
+  }
+
+  return (
+    <div ref={setCardRef} className={styles.rowWrapper}>
+      {rowNode}
+      {copiesOpen && (
+        <div
+          id={copiesPanelId}
+          className={styles.copiesPanel}
+          role="list"
+          aria-label={t('pages.animeDetails.episodes.row.copiesToggleAria', { count: duplicateFiles.length })}
+        >
+          {duplicateFiles.map((copy) => {
+            const isCopyActive = Boolean(
+              activeFilePath && normalizeComparablePath(copy.path) === activeFilePath,
+            );
+            const copyLabel = copy.name || copy.path;
+            return (
+              <div
+                key={copy.path || copyLabel}
+                className={styles.copyItem}
+                data-active={isCopyActive || undefined}
+                role="listitem"
+              >
+                <Tooltip content={copyLabel} align="start" onlyWhenTruncated className={styles.copyNameTooltip}>
+                  {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Permite leer por teclado el nombre completo truncado de la copia. */}
+                  <span className={styles.copyName} tabIndex={0}>
+                    {copyLabel}
+                  </span>
+                </Tooltip>
+                {isCopyActive && (
+                  <span className={styles.copyActiveTag}>
+                    {t('pages.animeDetails.episodes.row.playingCopyBadge')}
+                  </span>
+                )}
+                <div className={styles.copyActions}>
+                  <Tooltip content={t('pages.animeDetails.episodes.row.playCopyTooltip')}>
+                    <button
+                      type="button"
+                      className={`${styles.copyActionBtn} ${styles.copyPlayBtn}`}
+                      aria-label={t('pages.animeDetails.episodes.row.playCopyAria', { name: copyLabel })}
+                      disabled={playbackDisabled}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (!playbackDisabled) onEpisodeClick(event, epNum, copy.path, true);
+                      }}
+                    >
+                      <PlayIcon size={12} />
+                    </button>
+                  </Tooltip>
+                  {canDeleteFiles && onDeleteEpisodeFile && (
+                    <Tooltip content={t('pages.animeDetails.episodes.row.deleteCopyTooltip')}>
+                      <button
+                        type="button"
+                        className={`${styles.copyActionBtn} ${styles.copyDeleteBtn}`}
+                        aria-label={t('pages.animeDetails.episodes.row.deleteCopyAria', { name: copyLabel })}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onDeleteEpisodeFile(epNum, copy);
+                        }}
+                      >
+                        <TrashIcon size={12} />
+                      </button>
+                    </Tooltip>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

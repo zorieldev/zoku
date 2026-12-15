@@ -13,7 +13,7 @@ import { useToast } from '../hooks/useToast';
 import TorrentDownloadModal from '../components/ui/TorrentDownloadModal';
 import LoadingSpinner from '../components/ui/LoadingSpinner';
 import { searchAnime } from '../services/api';
-import { findAnimeFolderCandidates } from '../services/fileSystem';
+import { findAnimeFolderCandidates, openLibraryFolder } from '../services/fileSystem';
 import ConfirmModal from '../components/ui/ConfirmModal';
 import TorrentAliasModal from '../components/ui/TorrentAliasModal';
 import DiskAliasesModal from '../components/ui/DiskAliasesModal';
@@ -55,7 +55,7 @@ import {
   unlinkAnimeFolder,
 } from '../utils/linkingState';
 import { getAnimeProgressDetails } from '../utils/animeProgress';
-import { hasWatchedAllEpisodes } from '../utils/animeStatus';
+import { calculateUserStatus, hasWatchedAllEpisodes } from '../utils/animeStatus';
 import { resolveAnimeLibraryNotice, transitionCompletionCleanup } from '../utils/completionCleanup';
 import { getEffectiveTorrentSourceFansub, getFansubConfig } from '../utils/torrentConfig';
 import { getLinkedFolderMatch, getAvailableLinkedFolderMatch } from '../utils/libraryView';
@@ -206,8 +206,20 @@ function getFolderDetectedDate(inboxItems = [], folderName) {
   return null;
 }
 
-const RelatedAnimeSection = memo(function RelatedAnimeSection({ relations, onNavigate }) {
+const RelatedAnimeSection = memo(function RelatedAnimeSection({ relations, myAnimes, onNavigate }) {
   const { t } = useTranslation();
+  const titleLanguage = useTitleLanguage();
+  const libraryLookup = useMemo(() => {
+    const map = new Map();
+    for (const entry of Object.values(myAnimes || {})) {
+      if (!entry) continue;
+      if (entry.malId) map.set(String(entry.malId), entry);
+      if (entry.mal_id) map.set(String(entry.mal_id), entry);
+      if (entry.anilistId) map.set(`anilist:${entry.anilistId}`, entry);
+    }
+    return map;
+  }, [myAnimes]);
+
   if (!relations?.length) return null;
 
   return (
@@ -222,13 +234,25 @@ const RelatedAnimeSection = memo(function RelatedAnimeSection({ relations, onNav
       <div className={styles.relatedGrid}>
         {relations.map((rel, idx) => {
           const relId = rel.malId || rel.mal_id || rel.anilistId;
-          const relTitle = rel.title || t('pages.animeDetails.untitled');
+          const inLibraryEntry =
+            (relId ? libraryLookup.get(String(relId)) : null) ||
+            (rel.anilistId ? libraryLookup.get(`anilist:${rel.anilistId}`) : null);
+          const relTitle = getPreferredAnimeTitle(
+            inLibraryEntry ? { ...rel, ...inLibraryEntry } : rel,
+            titleLanguage,
+            rel.title || t('pages.animeDetails.untitled'),
+          );
           const relationLabel = formatRelationType(rel.relationType);
+          const relStatus = inLibraryEntry ? calculateUserStatus(inLibraryEntry) : null;
+          const relStatusLabel = relStatus
+            ? t(`pages.libraryCard.userStatus.${relStatus}`, { defaultValue: relStatus })
+            : null;
 
           return (
             <div
               key={relId || `rel-${idx}`}
               className={styles.relatedCard}
+              data-in-library={inLibraryEntry ? 'true' : undefined}
               onClick={() => onNavigate(relId)}
               onPointerEnter={() => preloadImageUrl(rel.bannerImage, { persistent: false })}
               onFocus={() => preloadImageUrl(rel.bannerImage, { persistent: false })}
@@ -264,10 +288,19 @@ const RelatedAnimeSection = memo(function RelatedAnimeSection({ relations, onNav
                 <Tooltip content={relTitle} onlyWhenTruncated className={styles.relatedNameTooltip}>
                   <span className={styles.relatedName}>{relTitle}</span>
                 </Tooltip>
-                {relationLabel && (
-                  <span className={styles.relatedTag} data-rel={relationLabel}>
-                    {relationLabel}
-                  </span>
+                {(relationLabel || relStatusLabel) && (
+                  <div className={styles.relatedMetaRow}>
+                    {relationLabel && (
+                      <span className={styles.relatedTag} data-rel={relationLabel}>
+                        {relationLabel}
+                      </span>
+                    )}
+                    {relStatusLabel && (
+                      <span className={styles.relatedLibraryBadge} data-status={relStatus}>
+                        {t('pages.animeDetails.page.relationInLibraryBadge', { status: relStatusLabel })}
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
               <span className={styles.relatedArrow} aria-hidden="true">›</span>
@@ -412,7 +445,7 @@ function AnimeDetailsContent() {
     setIsSearchingApi(false);
   }, [id, folderName, routeGroupId]);
 
-  const { data, setMyAnimes, setInboxItems, libraryScopeReady, loading: storeLoading } = useStore();
+  const { data, setMyAnimes, setSettings, setInboxItems, libraryScopeReady, loading: storeLoading } = useStore();
   const { getAnimeById, getFreshAnimeById, refreshAnimeById, loading: animeLoading } = useAnime();
   const { performSync, performAutomaticSync = performSync, syncLibraryDetailed, syncLibrarySettled, recheckLibraryDetailed, localFilesIndex, syncing: isSyncingLocalFiles, scanError: localFilesScanError, libraryAvailability } = useLibrary();
   availabilityRef.current = { availability: libraryAvailability, root: normalizeLibraryRoot(data.folderPath) };
@@ -682,11 +715,11 @@ function AnimeDetailsContent() {
       if (!mainAnime || !animeId) return;
 
       if (newStatus === 'COMPLETED') {
-        const isAiring = isAnimeActivelyAiring(mainAnime);
+        if (isAnimeActivelyAiring(mainAnime)) return;
         const markedAnime = markAllAnimeEpisodesWatched(mainAnime);
         const updated = {
           ...setAnimeUserStatus(markedAnime, 'COMPLETED'),
-          pendingCompletionIntent: isAiring,
+          pendingCompletionIntent: false,
           lastUpdated: new Date().toISOString(),
         };
 
@@ -1283,7 +1316,11 @@ function AnimeDetailsContent() {
 
     const clearOnLeftPointerDown = (event) => {
       if (event.button !== 0) return;
-      if (event.target instanceof Element && event.target.closest('[data-selection-context-menu]'))
+      if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
+      if (event.target instanceof Element && (
+        event.target.closest('[data-selection-context-menu]') ||
+        event.target.closest('[data-selection-mode-zone]')
+      ))
         return;
       setContextMenu(null);
       setSelectedDeleteEpisodes([]);
@@ -1739,7 +1776,7 @@ function AnimeDetailsContent() {
   }, [animeFilesData.files, data.settings?.playerConfig, folderName, routeGroupId, linkedFolder?.groupId, playEpisode, showToast, t]);
 
   const handleContextMenu = useCallback(
-    (event, episodeNumbers) => {
+    (event, episodeNumbers, options = {}) => {
       event.preventDefault();
       event.stopPropagation();
       if (!mainAnime?.isInLibrary) return;
@@ -1752,7 +1789,9 @@ function AnimeDetailsContent() {
       ).sort((first, second) => first - second);
       if (normalizedEpisodes.length === 0) return;
 
-      setSelectedDeleteEpisodes(normalizedEpisodes);
+      if (!options?.preserveSelection) {
+        setSelectedDeleteEpisodes(normalizedEpisodes);
+      }
       setContextMenu({
         x: event.clientX,
         y: event.clientY,
@@ -2170,19 +2209,38 @@ function AnimeDetailsContent() {
     return await save();
   }, [persistCleanupResolution, showToast, cleanupRootRevision, routeKey, t]);
 
+  const selectableEpisodeSet = useMemo(() => {
+    const valid = new Set(episodes.filter((epNum) => Number.isFinite(epNum) && epNum >= 0));
+    for (const epNum of episodeFileMap.keys()) {
+      if (Number.isFinite(epNum) && epNum >= 0) valid.add(epNum);
+    }
+    for (const epNum of mainAnime?.watchedEpisodes || []) {
+      const numeric = Number(epNum);
+      if (Number.isFinite(numeric) && numeric >= 0) valid.add(numeric);
+    }
+    for (const epKey of Object.keys(mainAnime?.episodeRatings || {})) {
+      const numeric = Number(epKey);
+      if (Number.isFinite(numeric) && numeric >= 0) valid.add(numeric);
+    }
+    for (const entry of mainAnime?.watchHistory || []) {
+      const numeric = Number(entry?.episode);
+      if (Number.isFinite(numeric) && numeric >= 0) valid.add(numeric);
+    }
+    return valid;
+  }, [episodes, episodeFileMap, mainAnime?.watchedEpisodes, mainAnime?.episodeRatings, mainAnime?.watchHistory]);
+
   useEffect(() => {
+    if (!isInLibrary) {
+      setSelectedDeleteEpisodes((prev) => (prev.length > 0 ? [] : prev));
+      return;
+    }
     setSelectedDeleteEpisodes((prev) => {
-      const next = prev.filter((epNum) => deletableEpisodeNumbers.includes(epNum));
+      const next = prev.filter((epNum) => selectableEpisodeSet.has(epNum));
       return next.length === prev.length && next.every((value, index) => value === prev[index])
         ? prev
         : next;
     });
-  }, [deletableEpisodeNumbers]);
-
-  useEffect(() => {
-    if (canDeleteFiles) return;
-    setSelectedDeleteEpisodes((prev) => (prev.length > 0 ? [] : prev));
-  }, [canDeleteFiles]);
+  }, [isInLibrary, selectableEpisodeSet]);
 
   const closeDeleteSelectionMode = useCallback(() => {
     setSelectedDeleteEpisodes((prev) => (prev.length > 0 ? [] : prev));
@@ -2243,6 +2301,61 @@ function AnimeDetailsContent() {
   const handleDeleteAllFiles = useCallback(() => {
     requestDeleteEpisodes(deletableEpisodeNumbers, { mode: 'all' });
   }, [deletableEpisodeNumbers, requestDeleteEpisodes]);
+
+  const handleDeleteEpisodeFile = useCallback((epNum, file) => {
+    if (!file?.path) return;
+    requestDeleteEpisodes([epNum], { filePaths: [file.path] });
+  }, [requestDeleteEpisodes]);
+
+  const openablePhysicalFolderPath =
+    availableFolder?.physicalPath && !availableFolder?.isMissing && !availableFolder?.isRootFile
+      ? availableFolder.physicalPath
+      : null;
+
+  const handleOpenAnimeFolder = useCallback(async () => {
+    if (!openablePhysicalFolderPath || !data.folderPath) return;
+    const result = await openLibraryFolder(openablePhysicalFolderPath, data.folderPath);
+    if (!result?.ok && isMountedRef.current) {
+      showToast(result?.error || t('pages.animeDetails.page.openFolderError'), 'warn');
+    }
+  }, [openablePhysicalFolderPath, data.folderPath, showToast, t]);
+
+  const airingReminderEnabled = Boolean(
+    animeId && data.settings?.airingReminders?.[String(animeId)]?.enabled,
+  );
+
+  const handleToggleAiringReminder = useCallback(async () => {
+    if (!animeId || typeof setSettings !== 'function') return;
+    const key = String(animeId);
+    let nextEnabled = false;
+    try {
+      await setSettings((prev) => {
+        const currentMap = prev?.airingReminders || {};
+        const existing = currentMap[key] || {};
+        nextEnabled = !existing.enabled;
+        return {
+          ...prev,
+          airingReminders: {
+            ...currentMap,
+            [key]: {
+              ...existing,
+              enabled: nextEnabled,
+            },
+          },
+        };
+      });
+      if (isMountedRef.current) {
+        showToast(
+          nextEnabled
+            ? t('pages.animeDetails.page.reminderEnabledToast')
+            : t('pages.animeDetails.page.reminderDisabledToast'),
+          'info',
+        );
+      }
+    } catch (error) {
+      console.warn('[AnimeDetails] Error guardando recordatorio de emision:', error);
+    }
+  }, [animeId, setSettings, showToast, t]);
 
   const buildTorrentShortcutQuery = useCallback(() => {
     const candidates = [
@@ -2400,9 +2513,13 @@ function AnimeDetailsContent() {
 
   const relationsContent = useMemo(() => (
     mainAnime?.relations?.length > 0 ? (
-      <RelatedAnimeSection relations={mainAnime.relations} onNavigate={handleNavigateRelation} />
+      <RelatedAnimeSection
+        relations={mainAnime.relations}
+        myAnimes={data?.myAnimes}
+        onNavigate={handleNavigateRelation}
+      />
     ) : null
-  ), [mainAnime?.relations, handleNavigateRelation]);
+  ), [mainAnime?.relations, data?.myAnimes, handleNavigateRelation]);
 
   const containerRef = useRef(null);
 
@@ -2779,6 +2896,7 @@ function AnimeDetailsContent() {
             areAllWatched={areAllWatched}
             libraryNotice={libraryNotice?.kind === 'completion_cleanup' ? null : libraryNotice}
             onLinkFolder={mainAnime?.isInLibrary ? () => { if (captureTrackedLinkScope()) setShowLinkFolderModal(true); } : handleLinkAndAddRequest}
+            onOpenFolder={openablePhysicalFolderPath ? handleOpenAnimeFolder : undefined}
             onEditAlias={() => setShowAliasModal(true)}
             onManageDiskAliases={() => setShowDiskAliasesModal(true)}
             onUnlink={handleUnlinkAnime}
@@ -2786,6 +2904,8 @@ function AnimeDetailsContent() {
             onDeleteFiles={handleDeleteAllFiles}
             canDeleteFiles={canDeleteFiles}
             onChangeStatus={handleChangeStatus}
+            airingReminderEnabled={airingReminderEnabled}
+            onToggleAiringReminder={handleToggleAiringReminder}
             onRefreshMetadata={handleRefreshMetadata}
             isRefreshingMetadata={isRefreshingMetadata}
           />
@@ -2838,12 +2958,20 @@ function AnimeDetailsContent() {
                       principalFansub={principalFansub}
                       activeFansub={effectiveTorrentFansub}
                       setTorrentModalItems={setTorrentModalItems}
+                      setTorrentModalEpisode={setTorrentModalEpisode}
                       setTorrentModalOpen={setTorrentModalOpen}
                       canManageFiles={Boolean(mainAnime?.isInLibrary)}
                       selectedEpisodes={selectedDeleteEpisodes}
+                      deletableEpisodeNumbers={deletableEpisodeNumbers}
                       onReplaceEpisodeSelection={handleReplaceEpisodeSelection}
                       onClearEpisodeSelection={handleClearEpisodeSelection}
+                      onBatchToggleWatched={handleBatchToggleWatched}
+                      onBatchDeleteEpisodes={(epNums) => {
+                        const deletable = (epNums || []).filter((epNum) => deletableEpisodeNumbers.includes(epNum));
+                        requestDeleteEpisodes(deletable, { mode: 'selected' });
+                      }}
                       onRateEpisode={handleRateEpisode}
+                      onDeleteEpisodeFile={handleDeleteEpisodeFile}
                     />
                   }
                   infoContent={
@@ -2909,7 +3037,10 @@ function AnimeDetailsContent() {
               className={`${styles.contextMenuItem} ${styles.contextMenuItemDanger}`}
               onClick={(event) => {
                 event.stopPropagation();
-                requestDeleteEpisodes(contextMenu.episodeNumbers, { mode: 'selected' });
+                const deletable = (contextMenu.episodeNumbers || []).filter((epNum) =>
+                  deletableEpisodeNumbers.includes(epNum),
+                );
+                requestDeleteEpisodes(deletable, { mode: 'selected' });
                 setContextMenu(null);
               }}
             >

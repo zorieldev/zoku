@@ -113,6 +113,19 @@ export async function saveStore(timing) {
   await initStore(timing);
   return enqueue(() => (persistedGeneration === generation ? undefined : persist(timing)));
 }
+export function resetStoreCache() {
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = null;
+  return enqueue(() => {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+    document = null;
+    initializing = null;
+    generation += 1;
+    persistedGeneration = generation;
+  });
+}
+
 export async function clearStore() {
   await initStore();
   return enqueue(async () => {
