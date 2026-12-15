@@ -10,7 +10,7 @@
 
 **English** · [Español](./README.es.md)
 
-[![Version](https://img.shields.io/badge/version-1.2.0-e6ff00?style=flat-square&labelColor=0d1117)](https://github.com/Zorieldev/zoku/releases)
+[![Version](https://img.shields.io/badge/version-1.2.1-e6ff00?style=flat-square&labelColor=0d1117)](https://github.com/Zorieldev/zoku/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-00d8ff?style=flat-square&labelColor=0d1117)](https://github.com/Zorieldev/zoku/releases)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&labelColor=0d1117&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&labelColor=0d1117&logo=react&logoColor=black)](https://react.dev/)
@@ -55,26 +55,29 @@ If you watch seasonal anime locally, keeping up with weekly episodes usually mea
 
 ### Airing Schedule & Release Radar
 - **Recent & Upcoming Timeline:** See today's and upcoming airings alongside real disk availability — instantly separating episodes ready to play from those ready to download (`Available`).
+- **Native Airing Reminders & Badges:** Optional Windows desktop notifications when tracked airing episodes release, plus unread notification badges on the taskbar and system tray.
 - **Tailored Nyaa RSS Integration:** Filter feeds by language (**English** / **Spanish**), preferred resolution, trusted fansub presets, and per-series search aliases without leaving the app.
 - **Seasonal Discovery:** Browse seasonal lineups and search the catalog via the **AniList GraphQL API** with request coalescing and rate-limit handling.
 
 ### Local Library & Drive Safety
 - **Real-time Rust Watcher (`notify`):** Automatically detects new `.mkv`, `.mp4`, `.avi`, `.webm`, and `.mov` files while ignoring partial downloads (`.!qb`, `.part`, `.bc!`).
-- **Smart Linking with Manual Control:** Auto-matches series folders while letting you re-link directories, configure custom disk aliases, and review unlinked folders.
+- **Smart Linking & Folder Actions:** Auto-matches series folders while letting you re-link directories, configure custom disk aliases, open local series folders directly, and review unlinked folders.
 - **Non-Destructive by Design:** Unplugged external drives never wipe your progress. Optional completion cleanup moves watched files to the **Windows Recycle Bin** and checks Windows file locks beforehand.
 
 ### External Video Player Integration
 - **Automatic Player Discovery:** Scans Windows for installed players (`MPV`, `MPC-HC`, `MPC-BE`, `VLC`, `PotPlayer`), detects your system default player, or accepts any custom executable.
 - **Live Playback Bar:** Displays active episode status, playback progress, and automatically marks episodes watched once your threshold is reached.
+- **Optional Discord Rich Presence:** Displays the anime and episode currently playing on your Discord profile via local Discord IPC.
 
 ### Episode Diary, History & Analytics
-- **Series & Episode Notes:** Score shows, write episode-by-episode notes with autosaved drafts, and customize rating step sizes and criteria.
-- **4-Tab Statistics & History:** Explore chronological watch history plus *Overview*, *Habits* (activity heatmap), *Library*, and *Ratings* — filterable by source (*All*, *Player*, *Manual*).
+- **Series, Episode Notes & Batch Selection:** Score shows, write episode-by-episode notes with autosaved drafts, customize rating criteria, and batch-toggle or delete watched episodes in *Anime Details*.
+- **4-Tab Statistics & History:** Explore chronological or collapsible grouped watch history plus *Overview*, *Habits* (activity heatmap), *Library*, and *Ratings* — filterable by source (*All*, *Player*, *Manual*).
 
 ### Desktop Polish & Data Portability
 - **Resilient Local Storage:** Atomic writes (`.tmp` + rename) with corrupt-file isolation protect your records.
+- **Local Backups & Safe Restore:** Scheduled and manual local backups, file export/import, and pre-restore archive inspection from *Settings → Data*.
 - **MAL & AniList XML Export:** Export your list, progress, scores, and reviews anytime from *Settings → Data*.
-- **Bilingual & Lightweight:** Full **English / Spanish** UI and system tray menu, single-instance guard, minimize-to-tray with Windows memory trimming, and an optional startup release notifier linking straight to GitHub Releases.
+- **Bilingual & Lightweight:** Full **English / Spanish** UI and system tray menu, optional **Launch with Windows** (including minimized-to-tray startup), single-instance guard, memory trimming on minimize, and a startup release notifier linking straight to GitHub Releases.
 
 ---
 
@@ -172,11 +175,14 @@ npm run tauri dev
 npm run tauri build
 ```
 
-### Linting & Rust Tests
+### Linting & Tests
 
 ```bash
 # ESLint check
 npm run lint
+
+# Frontend unit & integration tests (Vitest)
+npm test
 
 # Frontend production bundle check
 npm run build
@@ -194,7 +200,7 @@ cd src-tauri && cargo test
 | Layer | Technologies |
 | :--- | :--- |
 | **Frontend** | React 19, Vite 7, React Router 7, CSS Modules, `i18next` / `react-i18next` |
-| **Desktop Shell** | Tauri v2, WebView2, Native System Tray, Single-Instance Guard |
+| **Desktop Shell** | Tauri v2, WebView2, Native System Tray, Native Notifications & Taskbar Badges, Single-Instance Guard |
 | **Backend (Rust)** | Tokio, Reqwest, `notify` (filesystem watcher), `rss`, `trash` (Recycle Bin), `winreg`, `windows-sys` |
 
 ### Project Structure
@@ -209,28 +215,33 @@ zoku/
 │   ├── hooks/                 # Custom React hooks
 │   ├── i18n/ & locales/       # Bilingual translations (en.json / es.json)
 │   ├── pages/                 # Dashboard, Library, AnimeDetails, Discover, Recent, History, Stats, Torrents, Configuration
-│   ├── services/              # AniList client, Nyaa service, player discovery & tracking, release check, XML export
+│   ├── services/              # AniList client, Nyaa service, backups, autostart, Discord RPC, player discovery & tracking, release check, XML export
 │   └── utils/                 # Parsing, progress calculation, stats aggregation, linking rules
 └── src-tauri/
     └── src/
-        ├── player_tracking/   # MPV IPC, MPC Web Interface, process identity verification
-        ├── app_store.rs       # Local JSON store & rating drafts persistence
-        ├── atomic_file.rs     # Crash-safe atomic file writes
-        ├── playback.rs        # Windows player discovery, launcher & lock checks
-        ├── recent_activity.rs # Recent playback & activity persistence
-        ├── release_check.rs   # Optional GitHub Releases version check
-        ├── secure_fs.rs       # Scoped library scanning, file watcher & safe Recycle Bin deletion
-        ├── torrent.rs         # AniList GraphQL proxy & Nyaa RSS fetcher
-        ├── tray.rs            # Localized Windows system tray menu
-        └── xml_export.rs      # MyAnimeList / AniList XML export command
+        ├── player_tracking/    # MPV IPC, MPC Web Interface, process identity verification
+        ├── airing_reminders.rs # Native Windows airing reminder notifications
+        ├── app_store.rs        # Local JSON store & rating drafts persistence
+        ├── atomic_file.rs      # Crash-safe atomic file writes
+        ├── autostart.rs        # Windows Run-key autostart & minimized launch management
+        ├── backup.rs           # Local scheduled/manual backups, inspection & restore
+        ├── discord_rpc.rs      # Local Discord Named Pipe Rich Presence client
+        ├── playback.rs         # Windows player discovery, launcher & lock checks
+        ├── recent_activity.rs  # Recent playback & activity persistence
+        ├── release_check.rs    # Optional GitHub Releases version check
+        ├── secure_fs.rs        # Scoped library scanning, file watcher, folder open & Recycle Bin deletion
+        ├── settings_exit.rs    # Unsaved-settings exit guard & window lifecycle
+        ├── torrent.rs          # AniList GraphQL proxy & Nyaa RSS fetcher
+        ├── tray.rs             # Localized Windows system tray menu & unread taskbar/tray badges
+        └── xml_export.rs       # MyAnimeList / AniList XML export command
 ```
 
 ---
 
 ## Privacy and Local Data
 
-- **Local storage:** Your library mappings, watch progress, personal notes, ratings, and preferences stay on your local machine.
-- **Network requests:** Zoku only makes outbound requests to the **AniList GraphQL API** (metadata, seasons, airing schedules), **Nyaa RSS** (when browsing or refreshing feeds in *Torrents*), and the **GitHub Releases API** (`api.github.com/repos/Zorieldev/zoku/releases/latest` for optional update notifications), plus local IPC/HTTP calls to your own **MPV** / **MPC** process during playback.
+- **Local storage:** Your library mappings, watch progress, personal notes, ratings, local backups, and preferences stay on your local machine.
+- **Network requests:** Zoku only makes outbound requests to the **AniList GraphQL API** (metadata, seasons, airing schedules), **Nyaa RSS** (when browsing or refreshing feeds in *Torrents*), and the **GitHub Releases API** (`api.github.com/repos/Zorieldev/zoku/releases/latest` for optional update notifications), plus local IPC/HTTP calls to your own **MPV** / **MPC** process during playback and local Named Pipe IPC to your **Discord** desktop client when Rich Presence is enabled.
 - **No telemetry:** Zero third-party analytics, zero crash beacons, and anytime XML export via **Settings → Data → Export XML list**.
 
 ---

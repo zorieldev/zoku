@@ -10,7 +10,7 @@
 
 [English](./README.md) · **Español**
 
-[![Versión](https://img.shields.io/badge/versi%C3%B3n-1.2.0-e6ff00?style=flat-square&labelColor=0d1117)](https://github.com/Zorieldev/zoku/releases)
+[![Versión](https://img.shields.io/badge/versi%C3%B3n-1.2.1-e6ff00?style=flat-square&labelColor=0d1117)](https://github.com/Zorieldev/zoku/releases)
 [![Plataforma](https://img.shields.io/badge/plataforma-Windows%2010%20%2F%2011-00d8ff?style=flat-square&labelColor=0d1117)](https://github.com/Zorieldev/zoku/releases)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&labelColor=0d1117&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&labelColor=0d1117&logo=react&logoColor=black)](https://react.dev/)
@@ -55,26 +55,29 @@ Si ves anime de temporada en local, seguir tus series semana a semana suele sign
 
 ### Emisiones y Radar de Torrents
 - **Recientes y Calendario:** Consulta lo emitido hoy y los próximos estrenos junto a su disponibilidad real en disco, diferenciando al instante qué está listo para ver (`Play`) y qué falta descargar (`Available`).
+- **Recordatorios nativos y badges:** Notificaciones opcionales de escritorio en Windows cuando se emite un nuevo episodio en seguimiento, además de badges de avisos sin leer en la barra de tareas y la bandeja.
 - **Nyaa RSS a tu medida:** Configura feeds por idioma (**Inglés** / **Español**), resolución preferida, presets de fansubs y alias de búsqueda por serie para encontrar el lanzamiento correcto en un clic.
 - **Descubrimiento por temporada:** Explora temporadas completas y busca en el catálogo mediante la **API GraphQL de AniList** con deduplicación de peticiones y manejo de límites de tasa.
 
 ### Biblioteca local y seguridad de archivos
 - **Watcher en tiempo real (`notify` en Rust):** Detecta archivos `.mkv`, `.mp4`, `.avi`, `.webm` y `.mov` al instante mientras ignora descargas incompletas (`.!qb`, `.part`, `.bc!`).
-- **Vinculación inteligente con control manual:** Asocia carpetas automáticamente permitiendo corregir vínculos, usar alias en disco y revisar carpetas sueltas.
+- **Vinculación inteligente y acceso directo:** Asocia carpetas automáticamente permitiendo corregir vínculos, usar alias en disco, abrir la carpeta local de cada serie y revisar carpetas sueltas.
 - **Seguro para tus discos:** Desconectar un disco externo nunca borra tu progreso. La limpieza opcional al completar envía los archivos vistos a la **Papelera de reciclaje de Windows** verificando bloqueos antes de actuar.
 
 ### Integración con reproductores externos
 - **Detección automática:** Encuentra reproductores instalados en Windows (`MPV`, `MPC-HC`, `MPC-BE`, `VLC`, `PotPlayer`), detecta el predeterminado del sistema o acepta cualquier ejecutable.
 - **Barra de estado en vivo:** Muestra el episodio en reproducción y lo marca como visto automáticamente al superar el porcentaje configurado.
+- **Discord Rich Presence opcional:** Muestra el anime y episodio que estás viendo en tu perfil de Discord mediante comunicación IPC local.
 
 ### Diario personal, Historial y Estadísticas
-- **Notas y puntuaciones:** Puntúa series y episodios con notas personales, borradores autoguardados y criterios/saltos configurables.
-- **Historial y 4 pestañas de Estadísticas:** Revisa tu historial cronológico y analiza *Overview*, *Habits* (mapa de calor), *Library* y *Ratings*, filtrables por origen (*All*, *Player*, *Manual*).
+- **Notas, puntuaciones y selección en lote:** Puntúa series y episodios con notas personales, borradores autoguardados, criterios configurables y selección múltiple para marcar o gestionar episodios en *Detalles de la serie*.
+- **Historial y 4 pestañas de Estadísticas:** Revisa tu historial cronológico o agrupado en sesiones desplegables y analiza *Overview*, *Habits* (mapa de calor), *Library* y *Ratings*, filtrables por origen (*All*, *Player*, *Manual*).
 
 ### Ergonomía de escritorio y portabilidad
 - **Persistencia atómica:** Guarda archivos mediante escritura temporal + renombrado atómico, aislando datos dañados sin sobrescribir registros válidos.
+- **Respaldos locales y restauración segura:** Copias de seguridad locales programadas y manuales, exportación/importación e inspección previa antes de restaurar desde *Configuración → Datos*.
 - **Exportación XML para MAL y AniList:** Exporta tu lista, progreso, puntuaciones y reseñas cuando quieras desde *Configuración → Datos*.
-- **Bilingüe y liviana:** Interfaz y menú de bandeja completos en **Español** e **Inglés**, instancia única, minimizado a bandeja con recorte de memoria en Windows y aviso opcional cuando sale una nueva versión en GitHub Releases.
+- **Bilingüe y liviana:** Interfaz y menú de bandeja completos en **Español** e **Inglés**, **inicio automático con Windows** opcional (incluyendo arranque minimizado a la bandeja), instancia única, recorte de memoria al minimizar y aviso opcional de nuevas versiones en GitHub Releases.
 
 ---
 
@@ -172,11 +175,14 @@ npm run tauri dev
 npm run tauri build
 ```
 
-### Linter y Tests de Rust
+### Linter y Tests
 
 ```bash
 # Verificación con ESLint
 npm run lint
+
+# Tests unitarios y de integración del frontend (Vitest)
+npm test
 
 # Verificación de compilación del frontend
 npm run build
@@ -194,7 +200,7 @@ cd src-tauri && cargo test
 | Capa | Tecnologías |
 | :--- | :--- |
 | **Frontend** | React 19, Vite 7, React Router 7, CSS Modules, `i18next` / `react-i18next` |
-| **Shell de escritorio** | Tauri v2, WebView2, Bandeja del sistema nativa, Control de instancia única |
+| **Shell de escritorio** | Tauri v2, WebView2, Bandeja del sistema nativa, Notificaciones nativas y badges en barra de tareas, Control de instancia única |
 | **Backend (Rust)** | Tokio, Reqwest, `notify` (watcher de archivos), `rss`, `trash` (Papelera), `winreg`, `windows-sys` |
 
 ### Estructura del proyecto
@@ -209,28 +215,33 @@ zoku/
 │   ├── hooks/                 # Hooks personalizados de React
 │   ├── i18n/ & locales/       # Traducciones bilingües (en.json / es.json)
 │   ├── pages/                 # Dashboard, Library, AnimeDetails, Discover, Recent, History, Stats, Torrents, Configuration
-│   ├── services/              # Cliente AniList, servicio Nyaa, detección/tracking de reproductores, check de releases, XML
+│   ├── services/              # Cliente AniList, servicio Nyaa, respaldos, inicio automático, Discord RPC, detección/tracking de reproductores, check de releases, XML
 │   └── utils/                 # Parseo de archivos, cálculo de progreso, estadísticas, reglas de vinculación
 └── src-tauri/
     └── src/
-        ├── player_tracking/   # IPC de MPV, Web Interface de MPC, verificación de identidad de procesos
-        ├── app_store.rs       # Persistencia local JSON y borradores de valoraciones
-        ├── atomic_file.rs     # Escritura atómica resistente a fallos
-        ├── playback.rs        # Detección de reproductores en Windows, lanzamiento y chequeo de bloqueos
-        ├── recent_activity.rs # Persistencia de actividad reciente de reproducción
-        ├── release_check.rs   # Comprobación opcional de nuevas versiones en GitHub Releases
-        ├── secure_fs.rs       # Escaneo seguro dentro de la raíz, watcher y borrado a Papelera
-        ├── torrent.rs         # Proxy GraphQL de AniList y lector RSS de Nyaa
-        ├── tray.rs            # Menú bilingüe de la bandeja del sistema en Windows
-        └── xml_export.rs      # Comando de exportación XML para MyAnimeList / AniList
+        ├── player_tracking/    # IPC de MPV, Web Interface de MPC, verificación de identidad de procesos
+        ├── airing_reminders.rs # Notificaciones nativas en Windows para recordatorios de emisión
+        ├── app_store.rs        # Persistencia local JSON y borradores de valoraciones
+        ├── atomic_file.rs      # Escritura atómica resistente a fallos
+        ├── autostart.rs        # Inicio automático en Windows y arranque minimizado
+        ├── backup.rs           # Respaldos locales programados/manuales, inspección y restauración
+        ├── discord_rpc.rs      # Cliente local de Discord Rich Presence por Named Pipe
+        ├── playback.rs         # Detección de reproductores en Windows, lanzamiento y chequeo de bloqueos
+        ├── recent_activity.rs  # Persistencia de actividad reciente de reproducción
+        ├── release_check.rs    # Comprobación opcional de nuevas versiones en GitHub Releases
+        ├── secure_fs.rs        # Escaneo seguro dentro de la raíz, watcher, apertura de carpetas y Papelera
+        ├── settings_exit.rs    # Guardia de cambios sin guardar al salir y ciclo de ventana
+        ├── torrent.rs          # Proxy GraphQL de AniList y lector RSS de Nyaa
+        ├── tray.rs             # Menú bilingüe de bandeja del sistema en Windows y badges de avisos
+        └── xml_export.rs       # Comando de exportación XML para MyAnimeList / AniList
 ```
 
 ---
 
 ## Privacidad y datos locales
 
-- **Almacenamiento local:** Tu biblioteca, progreso, notas personales, puntuaciones y preferencias permanecen en tu equipo.
-- **Conexiones externas:** Zoku solo realiza peticiones salientes a la **API GraphQL de AniList** (metadatos, temporadas y emisiones), a **Nyaa RSS** (cuando consultas o actualizas feeds en *Torrents*) y a la **API de GitHub Releases** (`api.github.com/repos/Zorieldev/zoku/releases/latest` para el aviso opcional de nuevas versiones), además de comunicación local IPC/HTTP hacia tu propio proceso **MPV** o **MPC** durante la reproducción.
+- **Almacenamiento local:** Tu biblioteca, progreso, notas personales, puntuaciones, copias de respaldo y preferencias permanecen en tu equipo.
+- **Conexiones externas:** Zoku solo realiza peticiones salientes a la **API GraphQL de AniList** (metadatos, temporadas y emisiones), a **Nyaa RSS** (cuando consultas o actualizas feeds en *Torrents*) y a la **API de GitHub Releases** (`api.github.com/repos/Zorieldev/zoku/releases/latest` para el aviso opcional de nuevas versiones), además de comunicación local IPC/HTTP hacia tu propio proceso **MPV** o **MPC** durante la reproducción y Named Pipe IPC local hacia tu cliente de escritorio **Discord** cuando Rich Presence está activado.
 - **Cero telemetría:** Sin analíticas de terceros ni rastreo; puedes exportar tu lista cuando quieras desde **Configuración → Datos → Exportar lista XML**.
 
 ---

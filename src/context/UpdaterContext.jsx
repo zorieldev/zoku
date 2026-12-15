@@ -45,6 +45,8 @@ export function UpdaterProvider({ children }) {
   const skippedUpdateVersion = data?.settings?.skippedUpdateVersion || null;
   const skippedVersionRef = useRef(skippedUpdateVersion);
   skippedVersionRef.current = skippedUpdateVersion;
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const isOnboardingActive =
     !loading &&
@@ -104,31 +106,29 @@ export function UpdaterProvider({ children }) {
         return null;
       }
       console.error('[Updater] Error al comprobar actualizaciones:', error);
-      setErrorMessage(t('updater.errors.checkFailed'));
+      setErrorMessage(tRef.current('updater.errors.checkFailed'));
       setStatus('error');
       return null;
     }
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     if (autoCheckedRef.current) return undefined;
     if (loading || loadError || isOnboardingActive) return undefined;
     if (!isTauri() || import.meta.env.DEV) return undefined;
 
-    autoCheckedRef.current = true;
+    const triggerAutoCheck = () => {
+      if (autoCheckedRef.current) return;
+      autoCheckedRef.current = true;
+      void runCheck('auto');
+    };
+
     if (typeof window.requestIdleCallback === 'function') {
-      const idleId = window.requestIdleCallback(
-        () => {
-          void runCheck('auto');
-        },
-        { timeout: 1500 },
-      );
+      const idleId = window.requestIdleCallback(triggerAutoCheck, { timeout: 1500 });
       return () => window.cancelIdleCallback(idleId);
     }
 
-    const timerId = window.setTimeout(() => {
-      void runCheck('auto');
-    }, 1500);
+    const timerId = window.setTimeout(triggerAutoCheck, 1500);
     return () => window.clearTimeout(timerId);
   }, [loading, loadError, isOnboardingActive, runCheck]);
 

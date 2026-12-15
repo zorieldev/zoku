@@ -1,6 +1,6 @@
 [package]
 name = "zoku"
-version = "1.2.0"
+version = "1.2.1"
 description = "Desktop anime library organizer and progress tracker."
 authors = ["Zorieldev"]
 license = "GPL-3.0-only"

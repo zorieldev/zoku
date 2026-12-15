@@ -7,6 +7,7 @@ use tauri::{AppHandle, State};
 const GITHUB_LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/Zorieldev/zoku/releases/latest";
 const GITHUB_RELEASES_FALLBACK_URL: &str = "https://github.com/Zorieldev/zoku/releases";
+const GITHUB_RELEASES_ALLOWED_PREFIX: &str = "https://github.com/zorieldev/zoku/releases/";
 const MAX_RESPONSE_BYTES: usize = 128 * 1024;
 const MAX_NOTES_CHARS: usize = 4000;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -79,7 +80,11 @@ pub(crate) fn is_newer_version(current: &str, candidate: &str) -> bool {
 
 pub(crate) fn sanitize_release_url(raw: Option<&str>) -> String {
     match raw.map(str::trim) {
-        Some(url) if url.starts_with("https://github.com/Zorieldev/zoku/releases/") => {
+        Some(url)
+            if url
+                .get(..GITHUB_RELEASES_ALLOWED_PREFIX.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(GITHUB_RELEASES_ALLOWED_PREFIX)) =>
+        {
             url.to_string()
         }
         _ => GITHUB_RELEASES_FALLBACK_URL.to_string(),
@@ -181,6 +186,10 @@ mod tests {
         assert_eq!(
             sanitize_release_url(Some("https://github.com/Zorieldev/zoku/releases/tag/v1.0.1")),
             "https://github.com/Zorieldev/zoku/releases/tag/v1.0.1"
+        );
+        assert_eq!(
+            sanitize_release_url(Some("https://github.com/zorieldev/zoku/releases/tag/v1.2.0")),
+            "https://github.com/zorieldev/zoku/releases/tag/v1.2.0"
         );
         assert_eq!(
             sanitize_release_url(Some("https://evil.example.com/payload.exe")),
