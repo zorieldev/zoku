@@ -1,7 +1,7 @@
 {
   "name": "zoku",
   "private": true,
-  "version": "1.2.1",
+  "version": "1.3.0",
   "description": "Desktop anime library organizer and progress tracker.",
   "author": "Zorieldev",
   "license": "GPL-3.0-only",

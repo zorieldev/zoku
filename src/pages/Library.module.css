@@ -501,6 +501,34 @@
   gap: var(--space-2);
 }
 
+.listMasterDetail {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.listMasterColumn {
+  min-width: 0;
+}
+
+.listMasterAside {
+  min-width: 0;
+  position: sticky;
+  top: var(--space-4);
+  align-self: start;
+}
+
+@media (max-width: 1023px) {
+  .listMasterDetail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .listMasterAside {
+    position: static;
+  }
+}
+
 .localGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--hud-library-local-grid-min), 1fr));

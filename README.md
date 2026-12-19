@@ -10,7 +10,7 @@
 
 **English** · [Español](./README.es.md)
 
-[![Version](https://img.shields.io/badge/version-1.2.1-e6ff00?style=flat-square&labelColor=0d1117)](https://github.com/Zorieldev/zoku/releases)
+[![Version](https://img.shields.io/badge/version-1.3.0-e6ff00?style=flat-square&labelColor=0d1117)](https://github.com/Zorieldev/zoku/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-00d8ff?style=flat-square&labelColor=0d1117)](https://github.com/Zorieldev/zoku/releases)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&labelColor=0d1117&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&labelColor=0d1117&logo=react&logoColor=black)](https://react.dev/)
@@ -62,6 +62,7 @@ If you watch seasonal anime locally, keeping up with weekly episodes usually mea
 ### Local Library & Drive Safety
 - **Real-time Rust Watcher (`notify`):** Automatically detects new `.mkv`, `.mp4`, `.avi`, `.webm`, and `.mov` files while ignoring partial downloads (`.!qb`, `.part`, `.bc!`).
 - **Smart Linking & Folder Actions:** Auto-matches series folders while letting you re-link directories, configure custom disk aliases, open local series folders directly, and review unlinked folders.
+- **Master-Detail List Preview:** In List view, inspect a sticky preview panel with your personal score, watch time, interactive episode rating curve, scrollable watch history, keyboard navigation, and accurate last-watched sorting.
 - **Non-Destructive by Design:** Unplugged external drives never wipe your progress. Optional completion cleanup moves watched files to the **Windows Recycle Bin** and checks Windows file locks beforehand.
 
 ### External Video Player Integration
@@ -71,7 +72,7 @@ If you watch seasonal anime locally, keeping up with weekly episodes usually mea
 
 ### Episode Diary, History & Analytics
 - **Series, Episode Notes & Batch Selection:** Score shows, write episode-by-episode notes with autosaved drafts, customize rating criteria, and batch-toggle or delete watched episodes in *Anime Details*.
-- **4-Tab Statistics & History:** Explore chronological or collapsible grouped watch history plus *Overview*, *Habits* (activity heatmap), *Library*, and *Ratings* — filterable by source (*All*, *Player*, *Manual*).
+- **4-Tab Statistics & History:** Explore daily and monthly watch history (including watched episodes and dropped series) plus *Overview*, *Habits* (activity heatmap), *Library*, and *Ratings* — filterable by source (*All*, *Player*, *Manual*).
 
 ### Desktop Polish & Data Portability
 - **Resilient Local Storage:** Atomic writes (`.tmp` + rename) with corrupt-file isolation protect your records.

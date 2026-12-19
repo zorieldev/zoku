@@ -10,7 +10,7 @@
 
 [English](./README.md) · **Español**
 
-[![Versión](https://img.shields.io/badge/versi%C3%B3n-1.2.1-e6ff00?style=flat-square&labelColor=0d1117)](https://github.com/Zorieldev/zoku/releases)
+[![Versión](https://img.shields.io/badge/versi%C3%B3n-1.3.0-e6ff00?style=flat-square&labelColor=0d1117)](https://github.com/Zorieldev/zoku/releases)
 [![Plataforma](https://img.shields.io/badge/plataforma-Windows%2010%20%2F%2011-00d8ff?style=flat-square&labelColor=0d1117)](https://github.com/Zorieldev/zoku/releases)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&labelColor=0d1117&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&labelColor=0d1117&logo=react&logoColor=black)](https://react.dev/)
@@ -62,6 +62,7 @@ Si ves anime de temporada en local, seguir tus series semana a semana suele sign
 ### Biblioteca local y seguridad de archivos
 - **Watcher en tiempo real (`notify` en Rust):** Detecta archivos `.mkv`, `.mp4`, `.avi`, `.webm` y `.mov` al instante mientras ignora descargas incompletas (`.!qb`, `.part`, `.bc!`).
 - **Vinculación inteligente y acceso directo:** Asocia carpetas automáticamente permitiendo corregir vínculos, usar alias en disco, abrir la carpeta local de cada serie y revisar carpetas sueltas.
+- **Vista previa Master-Detail en modo Lista:** Al explorar en lista, consulta al instante un panel lateral con tu nota, tiempo visto, curva interactiva de valoraciones por episodio, historial scrolleable de episodios vistos, navegación por teclado y ordenamiento preciso por último visto.
 - **Seguro para tus discos:** Desconectar un disco externo nunca borra tu progreso. La limpieza opcional al completar envía los archivos vistos a la **Papelera de reciclaje de Windows** verificando bloqueos antes de actuar.
 
 ### Integración con reproductores externos
@@ -71,7 +72,7 @@ Si ves anime de temporada en local, seguir tus series semana a semana suele sign
 
 ### Diario personal, Historial y Estadísticas
 - **Notas, puntuaciones y selección en lote:** Puntúa series y episodios con notas personales, borradores autoguardados, criterios configurables y selección múltiple para marcar o gestionar episodios en *Detalles de la serie*.
-- **Historial y 4 pestañas de Estadísticas:** Revisa tu historial cronológico o agrupado en sesiones desplegables y analiza *Overview*, *Habits* (mapa de calor), *Library* y *Ratings*, filtrables por origen (*All*, *Player*, *Manual*).
+- **Historial y 4 pestañas de Estadísticas:** Revisa tu historial por días y meses (incluyendo episodios vistos y series abandonadas) y analiza *Overview*, *Habits* (mapa de calor), *Library* y *Ratings*, filtrables por origen (*All*, *Player*, *Manual*).
 
 ### Ergonomía de escritorio y portabilidad
 - **Persistencia atómica:** Guarda archivos mediante escritura temporal + renombrado atómico, aislando datos dañados sin sobrescribir registros válidos.

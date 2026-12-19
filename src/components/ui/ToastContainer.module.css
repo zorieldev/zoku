@@ -135,11 +135,12 @@
   padding: 8px 10px;
   cursor: pointer;
   transition:
-    background-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
+    background-color var(--transition-hover-out),
+    color var(--transition-hover-out);
 }
 
 .actionBtn:hover:not(:disabled) {
+  transition-duration: var(--transition-hover-in);
   background: color-mix(in srgb, var(--toast-tone) 16%, transparent);
 }
 
@@ -251,5 +252,10 @@
   .toastEntering,
   .toastExiting {
     animation: none;
+  }
+
+  .actionBtn,
+  .closeBtn {
+    transition: none;
   }
 }

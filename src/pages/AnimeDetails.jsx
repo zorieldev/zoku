@@ -716,9 +716,8 @@ function AnimeDetailsContent() {
 
       if (newStatus === 'COMPLETED') {
         if (isAnimeActivelyAiring(mainAnime)) return;
-        const markedAnime = markAllAnimeEpisodesWatched(mainAnime);
         const updated = {
-          ...setAnimeUserStatus(markedAnime, 'COMPLETED'),
+          ...setAnimeUserStatus(mainAnime, 'COMPLETED'),
           pendingCompletionIntent: false,
           lastUpdated: new Date().toISOString(),
         };
@@ -732,10 +731,31 @@ function AnimeDetailsContent() {
 
       const updated = setAnimeUserStatus(mainAnime, newStatus);
       await setMyAnimes((prev) => mergeUpdatedAnimePreservingUserData(prev, animeId, updated));
+      if (newStatus === 'DROPPED' && typeof setSettings === 'function') {
+        const key = String(animeId);
+        try {
+          await setSettings((prev) => {
+            const currentMap = prev?.airingReminders;
+            if (!currentMap?.[key]?.enabled) return prev;
+            return {
+              ...prev,
+              airingReminders: {
+                ...currentMap,
+                [key]: {
+                  ...currentMap[key],
+                  enabled: false,
+                },
+              },
+            };
+          });
+        } catch (error) {
+          console.warn('[AnimeDetails] Error desactivando recordatorio al abandonar:', error);
+        }
+      }
       if (!isMountedRef.current) return;
       setAnime(updated);
     },
-    [animeId, mainAnime, setMyAnimes, showToast, t],
+    [animeId, mainAnime, setMyAnimes, setSettings, showToast, t],
   );
 
   const handleToggleAllWatched = useCallback(
@@ -1082,6 +1102,7 @@ function AnimeDetailsContent() {
           // propagarlos al store (prefijo _ = intención explícita).
           watchedEpisodes: _watchedEpisodes,
           watchHistory: _watchHistory,
+          dropHistory: _dropHistory,
           userStatus: _userStatus,
           folderName: _persistedFolderName,
           torrentAlias: _torrentAlias,
@@ -1121,7 +1142,8 @@ function AnimeDetailsContent() {
           const effectiveTotal = getAnimeTotalEpisodes(mergedForCount);
           const hasWatchedAll = hasWatchedAllEpisodes(stored, effectiveTotal);
           const pendingIntentApplies = Boolean(stored?.pendingCompletionIntent) && effectiveTotal <= 0;
-          const shouldAutoComplete = isNowFinished && (pendingIntentApplies || hasWatchedAll);
+          const isNotDropped = String(stored?.userStatus || '').toUpperCase() !== 'DROPPED';
+          const shouldAutoComplete = isNotDropped && isNowFinished && (pendingIntentApplies || hasWatchedAll);
           const transitionedToCompleted = shouldAutoComplete && stored?.userStatus !== 'COMPLETED';
 
           const nextUserStatus = shouldAutoComplete
@@ -1215,6 +1237,7 @@ function AnimeDetailsContent() {
         const {
           watchedEpisodes: _w,
           watchHistory: _h,
+          dropHistory: _dh,
           userStatus: _s,
           folderName: _f,
           torrentAlias: _t,

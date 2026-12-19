@@ -1239,6 +1239,8 @@
       "epRatingAria": "Episode {{ep}} rating: {{score}} out of 10. Click to edit.",
       "completedBg": "COMPLETED",
       "completedSeriesBg": "SERIES COMPLETED",
+      "droppedBg": "DROPPED",
+      "droppedNoEpisodes": "No episodes watched",
       "epRangeSequential": "Episodes {{start}} to {{end}}",
       "epRangeList": "Episodes {{list}}",
       "epCountParen": "({{count}} episodes)",
@@ -1248,8 +1250,12 @@
       "epWord_other": "EPISODES",
       "seriesWord_one": "SERIES",
       "seriesWord_other": "SERIES",
+      "droppedWord_one": "DROPPED",
+      "droppedWord_other": "DROPPED",
       "monthEpCount": "episodes",
       "monthCompletedCount": "completed",
+      "monthDroppedCount_one": "dropped",
+      "monthDroppedCount_other": "dropped",
       "openPosterAria": "Open {{title}}",
       "expandGroupAria": "Show episodes of {{title}}",
       "collapseGroupAria": "Hide episodes of {{title}}",
@@ -1257,7 +1263,9 @@
       "sessionEpisodesAria": "Session episodes for {{title}}",
       "tooltipWatchedEps": "→ {{count}} ep. watched ←",
       "tooltipMarkedWatched": "Marked as watched",
-      "tooltipEpCountShort": "{{count}} ep."
+      "tooltipEpCountShort": "{{count}} ep.",
+      "tooltipDroppedRow": "Dropped",
+      "tooltipDroppedRowEp": "Dropped · Ep. {{ep}}"
     },
     "torrents": {
       "title": "TORRENTS",
@@ -1977,6 +1985,29 @@
         "UNLINKED": "UNLINKED",
         "NO_FILES": "NO FILES"
       }
+    },
+    "libraryPreview": {
+      "listAria": "Library series list",
+      "panelAria": "Series preview",
+      "yourScore": "Your rating",
+      "watchTime": "Watch time",
+      "watchTimeHoursMinutes": "{{hours}}h {{minutes}}m",
+      "watchTimeMinutes": "{{minutes}}m",
+      "progress": "Progress",
+      "ratingCurve": "Rating curve",
+      "ratingCurveAria": "Episode rating curve",
+      "bestPrefix": "Best",
+      "bestLabel": "Best: Ep. {{ep}} · {{score}}",
+      "pointReadout": "Ep. {{ep}} · {{score}}",
+      "recentWatched": "Recently watched",
+      "episodeFull": "Episode {{ep}}",
+      "unrated": "Unrated",
+      "viewDetails": "View details",
+      "playEpisode": "Ep. {{ep}}",
+      "noFiles": "No files",
+      "missingFolder": "Missing folder",
+      "nextEpisodeReadyAria": "Episode {{ep}} ready to play",
+      "anilistScoreShort": "AniList {{score}}"
     },
     "discoverCard": {
       "noCover": "NO COVER",

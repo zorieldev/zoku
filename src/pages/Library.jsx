@@ -10,7 +10,12 @@ import { deleteFolderFromDisk, deleteVirtualFolderFiles, openLibraryFolder, sele
 import { acceptSuggestedFolder, unlinkAnimeFolder, isAvailableLinkFolder } from '../utils/linkingState';
 import { getRemainingAnimeFiles } from '../utils/deletionFiles';
 import { getAnimeProgressDetails } from '../utils/animeProgress';
-import { buildLibraryViewModel } from '../utils/libraryView';
+import {
+  buildLibraryViewModel,
+  DEFAULT_SORT_ORDER_BY_KEY,
+  LIBRARY_SORT_KEYS,
+  sortLibraryAnimeEntries,
+} from '../utils/libraryView';
 import { getPreferredAnimeTitle } from '../utils/animeEntry';
 import { useTitleLanguage } from '../hooks/useTitleLanguage';
 import { normalizeFolderIdentity, normalizeLibraryRoot, findFolderByIdentity, getFolderKind } from '../utils/folderIdentity';
@@ -22,6 +27,8 @@ import FolderLinkModal from '../components/ui/FolderLinkModal';
 import LoadingSpinner from '../components/ui/LoadingSpinner';
 import Pagination from '../components/ui/Pagination';
 import LibraryAnimeCard from '../components/anime/LibraryAnimeCard';
+import LibraryPreviewPanel from '../components/anime/LibraryPreviewPanel';
+import { preloadImageUrl } from '../utils/imageCache';
 import TacticalTabs from '../components/ui/TacticalTabs';
 import { SyncStatusBadge } from '../components/ui/SyncStatusBadge';
 import { ContextualGuide, GuideHelpTrigger } from '../components/ui/ContextualGuide';
@@ -33,12 +40,7 @@ import { formatDisplayPath } from '../utils/backupConfig';
 
 const LIBRARY_PAGE_SIZE = 35;
 
-const SORT_KEYS = {
-  ADDED_AT: 'ADDED_AT',
-  TITLE: 'TITLE',
-  LAST_WATCHED: 'LAST_WATCHED',
-  AIRING_DATE: 'AIRING_DATE',
-};
+const SORT_KEYS = LIBRARY_SORT_KEYS;
 
 const SORT_OPTION_KEYS = [
   SORT_KEYS.ADDED_AT,
@@ -256,6 +258,23 @@ function Library() {
   );
 
   const viewMode = currentPreferences.viewMode;
+  const [isDesktopSplit, setIsDesktopSplit] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+    return window.matchMedia('(min-width: 1024px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mediaQuery = window.matchMedia('(min-width: 1024px)');
+    const handleChange = (event) => setIsDesktopSplit(Boolean(event.matches));
+    setIsDesktopSplit(Boolean(mediaQuery.matches));
+    mediaQuery.addEventListener?.('change', handleChange);
+    return () => mediaQuery.removeEventListener?.('change', handleChange);
+  }, []);
+
+  const isMasterDetailActive = viewMode === 'LIST' && isDesktopSplit;
+  const [selectedListAnimeId, setSelectedListAnimeId] = useState(null);
+  const listContainerRef = useRef(null);
 
   const rememberLibraryChoice = (changes) => {
     setLibraryPreferences((previous) => ({ ...(previous ?? currentPreferences), ...changes }));
@@ -398,8 +417,9 @@ function Library() {
   }, [searchMatchedAnimeEntries, userFilter, libraryFilter]);
 
   const handleSetSortKey = (key) => {
-    rememberLibraryChoice({ sortKey: key, sortOrder });
-    updateSearchParams({ sort: key }, { resetPage: true, replace: false });
+    const nextOrder = key === sortKey ? sortOrder : (DEFAULT_SORT_ORDER_BY_KEY[key] || 'DESC');
+    rememberLibraryChoice({ sortKey: key, sortOrder: nextOrder });
+    updateSearchParams({ sort: key, order: nextOrder }, { resetPage: true, replace: false });
   };
 
   const handleToggleSortOrder = () => {
@@ -408,63 +428,10 @@ function Library() {
     updateSearchParams({ order: nextOrder }, { resetPage: true, replace: false });
   };
 
-  const sortedAnimeEntries = useMemo(() => {
-    const getAddedAtTimestamp = (anime) => {
-      if (!anime) return 0;
-      const raw = anime.addedAt || anime.createdAt;
-      if (!raw) return 0;
-      const ts = new Date(raw).getTime();
-      return isNaN(ts) ? 0 : ts;
-    };
-
-    const getLastWatchedTimestamp = (anime) => {
-      if (!anime) return 0;
-      const raw = anime.watchHistory?.[0]?.watchedAt || anime.lastWatched || anime.lastUpdated;
-      if (!raw) return 0;
-      const ts = new Date(raw).getTime();
-      return isNaN(ts) ? 0 : ts;
-    };
-
-    const getAiringTimestamp = (anime) => {
-      if (!anime) return 0;
-      if (anime.startDate?.year) {
-        const y = anime.startDate.year;
-        const m = String(anime.startDate.month || 1).padStart(2, '0');
-        const d = String(anime.startDate.day || 1).padStart(2, '0');
-        const ts = new Date(`${y}-${m}-${d}`).getTime();
-        if (!isNaN(ts)) return ts;
-      }
-      if (anime.aired?.from) {
-        const ts = new Date(anime.aired.from).getTime();
-        if (!isNaN(ts)) return ts;
-      }
-      if (anime.year) {
-        const ts = new Date(`${anime.year}-01-01`).getTime();
-        if (!isNaN(ts)) return ts;
-      }
-      return 0;
-    };
-
-    const list = [...filteredAnimeEntries];
-    return list.sort((a, b) => {
-      let comparison = 0;
-      if (sortKey === SORT_KEYS.TITLE) {
-        const titleA = getPreferredAnimeTitle(a.anime, titleLanguage, '').toLowerCase();
-        const titleB = getPreferredAnimeTitle(b.anime, titleLanguage, '').toLowerCase();
-        comparison = titleA.localeCompare(titleB, undefined, {
-          numeric: true,
-          sensitivity: 'base',
-        });
-      } else if (sortKey === SORT_KEYS.ADDED_AT) {
-        comparison = getAddedAtTimestamp(a.anime) - getAddedAtTimestamp(b.anime);
-      } else if (sortKey === SORT_KEYS.LAST_WATCHED) {
-        comparison = getLastWatchedTimestamp(a.anime) - getLastWatchedTimestamp(b.anime);
-      } else if (sortKey === SORT_KEYS.AIRING_DATE) {
-        comparison = getAiringTimestamp(a.anime) - getAiringTimestamp(b.anime);
-      }
-      return sortOrder === 'DESC' ? -comparison : comparison;
-    });
-  }, [filteredAnimeEntries, sortKey, sortOrder, titleLanguage]);
+  const sortedAnimeEntries = useMemo(
+    () => sortLibraryAnimeEntries(filteredAnimeEntries, { sortKey, sortOrder, titleLanguage }),
+    [filteredAnimeEntries, sortKey, sortOrder, titleLanguage],
+  );
 
   const filteredLocalEntries = useMemo(() => {
     const needle = normalizeSearchText(searchTerm);
@@ -482,6 +449,58 @@ function Library() {
     const start = (currentAnimePage - 1) * LIBRARY_PAGE_SIZE;
     return sortedAnimeEntries.slice(start, start + LIBRARY_PAGE_SIZE);
   }, [sortedAnimeEntries, currentAnimePage]);
+
+  const getEntrySelectionId = useCallback(
+    (entry, index = 0) =>
+      String(
+        entry?.malId ??
+          entry?.anime?.mal_id ??
+          entry?.matchedFolder?.name ??
+          entry?.anime?.folderName ??
+          entry?.anime?.title ??
+          `row-${index}`,
+      ),
+    [],
+  );
+
+  const { selectedListEntry, selectedListEntryIndex } = useMemo(() => {
+    if (!isMasterDetailActive || displayedAnimeEntries.length === 0) {
+      return { selectedListEntry: null, selectedListEntryIndex: -1 };
+    }
+    if (selectedListAnimeId) {
+      const matchedIndex = displayedAnimeEntries.findIndex(
+        (entry, index) => getEntrySelectionId(entry, index) === selectedListAnimeId,
+      );
+      if (matchedIndex >= 0) {
+        return {
+          selectedListEntry: displayedAnimeEntries[matchedIndex],
+          selectedListEntryIndex: matchedIndex,
+        };
+      }
+    }
+    return { selectedListEntry: displayedAnimeEntries[0], selectedListEntryIndex: 0 };
+  }, [isMasterDetailActive, displayedAnimeEntries, selectedListAnimeId, getEntrySelectionId]);
+
+  const selectedListEntryId =
+    selectedListEntry && selectedListEntryIndex >= 0
+      ? getEntrySelectionId(selectedListEntry, selectedListEntryIndex)
+      : null;
+
+  useEffect(() => {
+    if (selectedListEntry?.anime?.bannerImage) {
+      preloadImageUrl(selectedListEntry.anime.bannerImage, { persistent: true });
+    }
+  }, [selectedListEntry?.anime?.bannerImage]);
+
+  const focusListOptionAtIndex = useCallback((index) => {
+    const container = listContainerRef.current;
+    if (!container) return;
+    const options = container.querySelectorAll('[role="option"]');
+    const target = options[index];
+    if (!target) return;
+    target.focus?.();
+    target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, []);
 
   const totalLocalPages = Math.max(1, Math.ceil(filteredLocalEntries.length / LIBRARY_PAGE_SIZE));
   const currentLocalPage = Math.min(currentPage, totalLocalPages);
@@ -553,6 +572,45 @@ function Library() {
     }
 
     navigate(`/anime/${ORPHAN_ANIME_ID}?folder=${encodeURIComponent(folder?.folderName || '')}${folder?.groupId ? `&groupId=${encodeURIComponent(folder.groupId)}` : ''}`);
+  };
+
+  const handleListKeyDown = (event) => {
+    if (!isMasterDetailActive || displayedAnimeEntries.length === 0) return;
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+
+    const eventTarget = event.composedPath?.()[0] || event.target;
+    if (eventTarget?.matches?.('input, textarea, select, [contenteditable="true"]')) return;
+
+    const safeIndex = selectedListEntryIndex >= 0 ? selectedListEntryIndex : 0;
+
+    if (event.key === 'ArrowDown') {
+      if (safeIndex >= displayedAnimeEntries.length - 1) return;
+      event.preventDefault();
+      const nextIndex = safeIndex + 1;
+      setSelectedListAnimeId(getEntrySelectionId(displayedAnimeEntries[nextIndex], nextIndex));
+      focusListOptionAtIndex(nextIndex);
+    } else if (event.key === 'ArrowUp') {
+      if (safeIndex <= 0) return;
+      event.preventDefault();
+      const prevIndex = safeIndex - 1;
+      setSelectedListAnimeId(getEntrySelectionId(displayedAnimeEntries[prevIndex], prevIndex));
+      focusListOptionAtIndex(prevIndex);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setSelectedListAnimeId(getEntrySelectionId(displayedAnimeEntries[0], 0));
+      focusListOptionAtIndex(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      const lastIndex = displayedAnimeEntries.length - 1;
+      setSelectedListAnimeId(getEntrySelectionId(displayedAnimeEntries[lastIndex], lastIndex));
+      focusListOptionAtIndex(lastIndex);
+    } else if (event.key === ' ' || event.key === 'Spacebar') {
+      event.preventDefault();
+      setSelectedListAnimeId(getEntrySelectionId(displayedAnimeEntries[safeIndex], safeIndex));
+    } else if (event.key === 'Enter' && selectedListEntry) {
+      event.preventDefault();
+      handleOpenAnimeEntry(selectedListEntry);
+    }
   };
 
   const handleOpenLocalFolder = (folder) => {
@@ -1578,6 +1636,74 @@ function Library() {
               <p className={styles.emptyHint}>
                 {t('pages.library.emptyResultsHint')}
               </p>
+            </div>
+          ) : isMasterDetailActive ? (
+            <div className={styles.listMasterDetail}>
+              <div className={styles.listMasterColumn}>
+                <section
+                  ref={listContainerRef}
+                  key={`${activeCollectionView}-${viewMode}-${userFilter}-${libraryFilter}-${sortKey}-${sortOrder}-${currentAnimePage}`}
+                  className={styles.listContainer}
+                  role="listbox"
+                  aria-label={t('pages.libraryPreview.listAria')}
+                  onKeyDown={handleListKeyDown}
+                >
+                  {displayedAnimeEntries.map((item, index) => {
+                    const actions = getCardActions(item);
+                    const entryId = getEntrySelectionId(item, index);
+                    const isSelected = entryId === selectedListEntryId;
+                    return (
+                      <LibraryAnimeCard
+                        key={item.malId || item.anime?.mal_id || item.anime?.title || index}
+                        item={item}
+                        viewMode={viewMode}
+                        instant={isPop}
+                        selectable
+                        isSelected={isSelected}
+                        rowTabIndex={isSelected ? 0 : -1}
+                        onSelect={() => setSelectedListAnimeId(entryId)}
+                        onOpen={actions.onOpen}
+                        onLink={actions.onLink}
+                        onUnlink={actions.onUnlink}
+                        isUnlinking={unlinkingIds.has(item.malId)}
+                        onDelete={actions.onDelete}
+                        onPlayNext={actions.onPlayNext}
+                        onOpenFolder={actions.onOpenFolder}
+                        onRemove={actions.onRemove}
+                      />
+                    );
+                  })}
+                </section>
+
+                <Pagination
+                  currentPage={currentAnimePage}
+                  totalPages={totalAnimePages}
+                  totalItems={filteredAnimeEntries.length}
+                  pageSize={LIBRARY_PAGE_SIZE}
+                  onPageChange={handlePageChange}
+                  itemLabel={t('pages.library.paginationAnimesItem')}
+                  ariaLabel={t('pages.library.paginationAnimesAria')}
+                />
+              </div>
+
+              <aside className={styles.listMasterAside}>
+                {selectedListEntry && (() => {
+                  const previewActions = getCardActions(selectedListEntry);
+                  return (
+                    <LibraryPreviewPanel
+                      item={selectedListEntry}
+                      isUnlinking={unlinkingIds.has(selectedListEntry.malId)}
+                      onOpen={previewActions.onOpen}
+                      onLink={previewActions.onLink}
+                      onUnlink={previewActions.onUnlink}
+                      onDelete={previewActions.onDelete}
+                      onPlayNext={previewActions.onPlayNext}
+                      onOpenFolder={previewActions.onOpenFolder}
+                      onRemove={previewActions.onRemove}
+                    />
+                  );
+                })()}
+              </aside>
             </div>
           ) : (
             <>

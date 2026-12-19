@@ -218,6 +218,7 @@ export function buildStoredAnimeEntry(anime = {}, overrides = {}) {
     episodeRatings: sourceAnime.episodeRatings || {},
     seriesReview: sourceAnime.seriesReview || "",
     watchHistory: Array.isArray(sourceAnime.watchHistory) ? sourceAnime.watchHistory : [],
+    dropHistory: Array.isArray(sourceAnime.dropHistory) ? sourceAnime.dropHistory : [],
     completedAt: sourceAnime.completedAt || null,
     ...(completionCleanup ? { completionCleanup } : {}),
     startedAt: sourceAnime.startedAt || null,

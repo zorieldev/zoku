@@ -255,7 +255,8 @@ export function mergeFreshAnimeMetadata(
     const effectiveTotal = getAnimeTotalEpisodes(mergedForCount);
     const hasWatchedAll = hasWatchedAllEpisodes(stored, effectiveTotal);
     const pendingIntentApplies = Boolean(stored?.pendingCompletionIntent) && effectiveTotal <= 0;
-    const shouldAutoComplete = isNowFinished && (pendingIntentApplies || hasWatchedAll);
+    const isNotDropped = String(stored?.userStatus || '').toUpperCase() !== 'DROPPED';
+    const shouldAutoComplete = isNotDropped && isNowFinished && (pendingIntentApplies || hasWatchedAll);
 
     if (shouldAutoComplete && stored?.userStatus !== 'COMPLETED') {
       patch.userStatus = 'COMPLETED';

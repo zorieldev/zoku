@@ -37,6 +37,7 @@ export function buildAiringReminderPayloads({
     const animeId = String(rawId);
     const stored = myAnimes?.[animeId];
     if (!stored) continue;
+    if (String(stored.userStatus || "").toUpperCase() === "DROPPED") continue;
 
     const apiCandidate =
       airingById.get(animeId) ||

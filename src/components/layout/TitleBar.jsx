@@ -4,7 +4,6 @@ import { Window } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
 import EyeMedallion from "./EyeMedallion";
 import { CloseIcon } from "../icons";
-import Tooltip from "../ui/Tooltip";
 import styles from "./TitleBar.module.css";
 
 function MinimizeIcon() {
@@ -189,38 +188,31 @@ export const TitleBar = memo(function TitleBar({ hideBrand = false } = {}) {
     await withWindow((appWindow) => appWindow.close());
   };
 
-  const handleTitleBarDoubleClick = async () => {
-    await handleToggleMaximize();
-  };
-
   return (
     <header
       className={styles.titleBar}
       data-brandless={hideBrand ? "true" : undefined}
       data-window-inactive={windowInactive ? "true" : undefined}
       data-maximized={isMaximized ? "true" : undefined}
+      data-tauri-drag-region
     >
       <div
         className={styles.brandRail}
-        onDoubleClick={handleTitleBarDoubleClick}
+        data-tauri-drag-region
       >
         {!hideBrand && (
           <>
             <EyeMedallion className={styles.brandEye} />
 
-            <div className={styles.brandCopy}>
-              <Tooltip content={t("titleBar.brandTitle")} position="bottom" className={styles.brandTooltip}>
-                <strong className={styles.brandName} aria-label="Zoku">
-                  <span className={styles.brandPrefix}>Zo</span>
-                  <span className={styles.brandSuffix}>ku</span>
-                </strong>
-              </Tooltip>
+            <div className={styles.brandCopy} data-tauri-drag-region>
+              <strong className={styles.brandName} aria-label="Zoku" data-tauri-drag-region>
+                <span className={styles.brandPrefix} data-tauri-drag-region>Zo</span>
+                <span className={styles.brandSuffix} data-tauri-drag-region>ku</span>
+              </strong>
               {appVersion && (
-                <Tooltip content={t("titleBar.versionTitle", { version: appVersion })} position="bottom" className={styles.brandTooltip}>
-                  <span className={styles.appVersion}>
-                    v{appVersion}
-                  </span>
-                </Tooltip>
+                <span className={styles.appVersion} data-tauri-drag-region>
+                  v{appVersion}
+                </span>
               )}
             </div>
           </>
@@ -228,53 +220,47 @@ export const TitleBar = memo(function TitleBar({ hideBrand = false } = {}) {
       </div>
 
       <div className={styles.controls} data-hoverable={canHover}>
-        <Tooltip content={t("titleBar.minimize")} position="bottom" className={styles.controlTooltip}>
-          <button
-            type="button"
-            className={styles.controlButton}
-            data-active={activeControl === "minimize"}
-            onPointerDown={() => setActiveControl("minimize")}
-            onPointerUp={() => setActiveControl(null)}
-            onPointerLeave={() => setActiveControl(null)}
-            onBlur={() => setActiveControl(null)}
-            onClick={handleMinimize}
-            aria-label={t("titleBar.minimize")}
-          >
-            <MinimizeIcon />
-          </button>
-        </Tooltip>
+        <button
+          type="button"
+          className={styles.controlButton}
+          data-active={activeControl === "minimize"}
+          onPointerDown={() => setActiveControl("minimize")}
+          onPointerUp={() => setActiveControl(null)}
+          onPointerLeave={() => setActiveControl(null)}
+          onBlur={() => setActiveControl(null)}
+          onClick={handleMinimize}
+          aria-label={t("titleBar.minimize")}
+        >
+          <MinimizeIcon />
+        </button>
 
-        <Tooltip content={isMaximized ? t("titleBar.restore") : t("titleBar.maximize")} position="bottom" className={styles.controlTooltip}>
-          <button
-            type="button"
-            className={styles.controlButton}
-            data-active={activeControl === "maximize"}
-            onPointerDown={() => setActiveControl("maximize")}
-            onPointerUp={() => setActiveControl(null)}
-            onPointerLeave={() => setActiveControl(null)}
-            onBlur={() => setActiveControl(null)}
-            onClick={handleToggleMaximize}
-            aria-label={isMaximized ? t("titleBar.restore") : t("titleBar.maximize")}
-          >
-            <MaximizeIcon maximized={isMaximized} />
-          </button>
-        </Tooltip>
+        <button
+          type="button"
+          className={styles.controlButton}
+          data-active={activeControl === "maximize"}
+          onPointerDown={() => setActiveControl("maximize")}
+          onPointerUp={() => setActiveControl(null)}
+          onPointerLeave={() => setActiveControl(null)}
+          onBlur={() => setActiveControl(null)}
+          onClick={handleToggleMaximize}
+          aria-label={isMaximized ? t("titleBar.restore") : t("titleBar.maximize")}
+        >
+          <MaximizeIcon maximized={isMaximized} />
+        </button>
 
-        <Tooltip content={t("titleBar.close")} position="bottom" className={styles.controlTooltip}>
-          <button
-            type="button"
-            className={`${styles.controlButton} ${styles.closeBtn}`}
-            data-active={activeControl === "close"}
-            onPointerDown={() => setActiveControl("close")}
-            onPointerUp={() => setActiveControl(null)}
-            onPointerLeave={() => setActiveControl(null)}
-            onBlur={() => setActiveControl(null)}
-            onClick={handleClose}
-            aria-label={t("titleBar.close")}
-          >
-            <CloseIcon strokeWidth={1.75} />
-          </button>
-        </Tooltip>
+        <button
+          type="button"
+          className={`${styles.controlButton} ${styles.closeBtn}`}
+          data-active={activeControl === "close"}
+          onPointerDown={() => setActiveControl("close")}
+          onPointerUp={() => setActiveControl(null)}
+          onPointerLeave={() => setActiveControl(null)}
+          onBlur={() => setActiveControl(null)}
+          onClick={handleClose}
+          aria-label={t("titleBar.close")}
+        >
+          <CloseIcon strokeWidth={1.75} />
+        </button>
       </div>
     </header>
   );

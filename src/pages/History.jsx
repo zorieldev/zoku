@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import i18n from '../i18n';
@@ -199,7 +199,7 @@ function buildEpisodeCards(episodeEvents, completedAnimeIds, highestEpisode, gro
 
 function renderScoreCol(event, navigate, t) {
   const score = event.rating?.score ?? event.seriesScore;
-  const isAverage = event.rating?.isAverage || event.type === 'completed';
+  const isAverage = event.rating?.isAverage || event.type === 'completed' || event.type === 'dropped';
 
   const handleClick = (e) => {
     e.stopPropagation();
@@ -432,6 +432,49 @@ function CompletedSeriesCard({ event, onOpen, navigate, instant = false }) {
   );
 }
 
+function DroppedSeriesCard({ event, onOpen, navigate, instant = false }) {
+  const { t } = useTranslation();
+
+  return (
+    <div
+      className={`${styles.episodeCard} ${styles.droppedSeriesCard}`}
+      data-instant={instant || undefined}
+    >
+      <button
+        type="button"
+        className={styles.cardOpenOverlay}
+        onClick={onOpen}
+        aria-label={t('pages.history.openSeriesAria', { title: event.animeTitle })}
+      />
+      <span className={styles.posterFrame}>
+        <img
+          src={event.coverImage}
+          alt=""
+          className={styles.poster}
+          loading="lazy"
+          draggable={false}
+        />
+      </span>
+      <span className={styles.droppedBg}>{t('pages.history.droppedBg')}</span>
+      <span className={styles.episodeDetails}>
+        <span className={styles.episodeTitle}>{event.animeTitle}</span>
+        <span className={styles.droppedMeta}>
+          <span className={styles.droppedEpisode}>
+            {event.episode != null
+              ? t('pages.history.episodeN', { ep: event.episode })
+              : t('pages.history.droppedNoEpisodes')}
+          </span>
+          <span className={styles.droppedMark} aria-hidden="true" />
+        </span>
+      </span>
+      <div className={styles.cardRightCol}>
+        <time className={styles.episodeTime}>{formatTime24h(event.date)}</time>
+        {renderScoreCol(event, navigate, t)}
+      </div>
+    </div>
+  );
+}
+
 function DaySection({ date, events, onOpen, navigate, instant = false, groupConsecutive = true }) {
   const { t, i18n: activeI18n } = useTranslation();
   const dateLocale = activeI18n.language?.startsWith('en') ? 'en-US' : 'es';
@@ -474,13 +517,47 @@ function DaySection({ date, events, onOpen, navigate, instant = false, groupCons
     return buildEpisodeCards(rawEpisodes, completedAnimeIds, highestEpisode, groupConsecutive);
   })();
 
+  const droppedCards = events.filter((event) => event.type === 'dropped');
+  const timelineCards = [...episodeCards, ...droppedCards].sort((a, b) => {
+    if (b.timestamp !== a.timestamp) return b.timestamp - a.timestamp;
+    if (a.type === 'dropped' && b.type !== 'dropped') return -1;
+    if (b.type === 'dropped' && a.type !== 'dropped') return 1;
+    return 0;
+  });
+
   const totalEpisodeCount = episodeCards.reduce(
     (sum, card) => sum + (card.type === 'binge' ? card.count : 1),
     0,
   );
 
-  const totalItems = totalEpisodeCount + completedSeriesCards.length;
+  const totalItems = totalEpisodeCount + completedSeriesCards.length + droppedCards.length;
   if (totalItems === 0) return null;
+
+  const countSegments = [];
+  if (totalEpisodeCount > 0) {
+    countSegments.push(
+      <span key="eps">
+        <strong>{totalEpisodeCount}</strong>{' '}
+        {t('pages.history.epWord', { count: totalEpisodeCount })}
+      </span>,
+    );
+  }
+  if (completedSeriesCards.length > 0) {
+    countSegments.push(
+      <span key="completed">
+        <strong>{completedSeriesCards.length}</strong>{' '}
+        {t('pages.history.seriesWord', { count: completedSeriesCards.length })}
+      </span>,
+    );
+  }
+  if (droppedCards.length > 0) {
+    countSegments.push(
+      <span key="dropped" className={styles.dayCountDropped}>
+        <strong>{droppedCards.length}</strong>{' '}
+        {t('pages.history.droppedWord', { count: droppedCards.length })}
+      </span>,
+    );
+  }
 
   return (
     <section className={styles.daySection}>
@@ -490,19 +567,12 @@ function DaySection({ date, events, onOpen, navigate, instant = false, groupCons
           <span className={styles.dayDate}>{date.toLocaleDateString(dateLocale, dayDateOptions)}</span>
         </div>
         <span className={styles.dayCount}>
-          {totalEpisodeCount > 0 && (
-            <>
-              <strong>{totalEpisodeCount}</strong>{' '}
-              {t('pages.history.epWord', { count: totalEpisodeCount })}
-              {completedSeriesCards.length > 0 && <> · </>}
-            </>
-          )}
-          {completedSeriesCards.length > 0 && (
-            <>
-              <strong>{completedSeriesCards.length}</strong>{' '}
-              {t('pages.history.seriesWord', { count: completedSeriesCards.length })}
-            </>
-          )}
+          {countSegments.map((segment, idx) => (
+            <Fragment key={segment.key}>
+              {idx > 0 && ' · '}
+              {segment}
+            </Fragment>
+          ))}
         </span>
       </header>
       <div className={styles.episodeList}>
@@ -515,8 +585,16 @@ function DaySection({ date, events, onOpen, navigate, instant = false, groupCons
             instant={instant}
           />
         ))}
-        {episodeCards.map((card) =>
-          card.type === 'binge' ? (
+        {timelineCards.map((card, idx) =>
+          card.type === 'dropped' ? (
+            <DroppedSeriesCard
+              key={`dropped-${card.animeId}-${card.timestamp}-${idx}`}
+              event={card}
+              onOpen={() => onOpen(card.animeId)}
+              navigate={navigate}
+              instant={instant}
+            />
+          ) : card.type === 'binge' ? (
             <BingeCard
               key={`binge-${card.animeId}-${card.firstTimestamp}-${card.startEp}`}
               event={card}
@@ -560,36 +638,48 @@ function MonthSection({ monthData, onOpen, instant = false }) {
   const { t, i18n: activeI18n } = useTranslation();
   const dateLocale = activeI18n.language?.startsWith('en') ? 'en-US' : 'es';
   const monthNames = t('dates.monthsUpper', { returnObjects: true });
-  const { key, year, month, episodeCount, completedCount, events } = monthData;
+  const { key, year, month, episodeCount, completedCount, droppedCount, events } = monthData;
   const [tooltip, setTooltip] = useState(null);
   const posters = useMemo(() => {
     const eventsByAnime = new Map();
 
     events.forEach((event) => {
       if (!eventsByAnime.has(event.animeId)) {
-        eventsByAnime.set(event.animeId, { anyEvent: event, episodes: [], completedEvent: null });
+        eventsByAnime.set(event.animeId, {
+          anyEvent: event,
+          episodes: [],
+          completedEvent: null,
+          droppedEvents: [],
+        });
       }
 
       const animeEvents = eventsByAnime.get(event.animeId);
       if (event.type === 'episode') animeEvents.episodes.push(event);
       if (event.type === 'completed' && !animeEvents.completedEvent)
         animeEvents.completedEvent = event;
+      if (event.type === 'dropped') animeEvents.droppedEvents.push(event);
     });
 
     return [...eventsByAnime.entries()]
       .map(([animeId, animeEvents]) => {
-        const { anyEvent, episodes, completedEvent } = animeEvents;
+        const { anyEvent, episodes, completedEvent, droppedEvents } = animeEvents;
         const sortedEpisodes = episodes.sort((first, second) => first.timestamp - second.timestamp);
+        const sortedDrops = [...droppedEvents].sort((first, second) => second.timestamp - first.timestamp);
+        const latestDrop = sortedDrops[0] || null;
+        const latestEpisodeTs =
+          sortedEpisodes.length > 0 ? sortedEpisodes[sortedEpisodes.length - 1].timestamp : -1;
         return {
           id: animeId,
           src: anyEvent?.coverImage,
           title: anyEvent?.animeTitle,
           completed: Boolean(completedEvent),
+          dropped: Boolean(latestDrop) && !completedEvent && latestDrop.timestamp >= latestEpisodeTs,
           startedAt: completedEvent?.startedAt,
           completedAt: completedEvent?.completedAt,
           totalEpisodes: completedEvent?.totalEpisodes || anyEvent?.totalEpisodes || 0,
           episodes: sortedEpisodes,
           episodeGroups: groupEpisodesByDay(sortedEpisodes),
+          droppedEvents: sortedDrops,
         };
       })
       .filter((poster) => poster.src);
@@ -616,6 +706,11 @@ function MonthSection({ monthData, onOpen, instant = false }) {
               <strong>{completedCount}</strong> {t('pages.history.monthCompletedCount')}
             </span>
           )}
+          {droppedCount > 0 && (
+            <span className={styles.droppedNumber}>
+              <strong>{droppedCount}</strong> {t('pages.history.monthDroppedCount', { count: droppedCount })}
+            </span>
+          )}
         </div>
       </header>
       <div className={styles.monthPosters}>
@@ -627,6 +722,7 @@ function MonthSection({ monthData, onOpen, instant = false }) {
           const posterClassName = [
             styles.monthPosterButton,
             poster.completed ? styles.monthPosterCompleted : '',
+            poster.dropped ? styles.monthPosterDropped : '',
             tooltip?.id === poster.id
               ? `${tooltip.placement === 'top' ? styles.tooltipTop : styles.tooltipBottom}${
                   tooltip.horizontal === 'left' ? ` ${styles.tooltipLeft}` : ''
@@ -668,12 +764,20 @@ function MonthSection({ monthData, onOpen, instant = false }) {
                 loading="lazy"
                 draggable={false}
               />
-              {poster.completed && <span className={styles.monthCompleteBadge}>✓</span>}
+              {poster.completed ? (
+                <span className={styles.monthCompleteBadge}>✓</span>
+              ) : poster.dropped ? (
+                <span className={styles.monthDroppedBadge} aria-hidden="true">×</span>
+              ) : null}
               <span id={tooltipId} className={styles.monthTooltip} role="tooltip">
                 <strong>{poster.title}</strong>
                 {poster.completed ? (
                   <span className={styles.tooltipSummary}>
                     {formatCompletionRangeText(poster.startedAt, poster.completedAt)}
+                  </span>
+                ) : poster.dropped ? (
+                  <span className={styles.tooltipSummary}>
+                    {t('pages.history.tooltipDroppedRow')}
                   </span>
                 ) : (
                   <span className={styles.tooltipSummary}>
@@ -682,16 +786,30 @@ function MonthSection({ monthData, onOpen, instant = false }) {
                 )}
 
                 <span className={styles.tooltipEpisodes}>
-                  {poster.episodeGroups.length > 0 ? (
-                    poster.episodeGroups.map((group) => (
-                      <span key={getLocalDayKey(group.date)} className={styles.tooltipEpisodeRow}>
-                        <b>Ep. {formatEpisodeList(group.episodes)}</b>
-                        <em>
-                          {group.date.toLocaleDateString(dateLocale, { day: 'numeric', month: 'short' })}
-                        </em>
-                      </span>
-                    ))
-                  ) : (
+                  {poster.episodeGroups.map((group) => (
+                    <span key={getLocalDayKey(group.date)} className={styles.tooltipEpisodeRow}>
+                      <b>Ep. {formatEpisodeList(group.episodes)}</b>
+                      <em>
+                        {group.date.toLocaleDateString(dateLocale, { day: 'numeric', month: 'short' })}
+                      </em>
+                    </span>
+                  ))}
+                  {poster.droppedEvents.map((drop, idx) => (
+                    <span
+                      key={`drop-${drop.timestamp}-${idx}`}
+                      className={`${styles.tooltipEpisodeRow} ${styles.tooltipDroppedRow}`}
+                    >
+                      <b>
+                        {drop.episode != null
+                          ? t('pages.history.tooltipDroppedRowEp', { ep: drop.episode })
+                          : t('pages.history.droppedNoEpisodes')}
+                      </b>
+                      <em>
+                        {drop.date.toLocaleDateString(dateLocale, { day: 'numeric', month: 'short' })}
+                      </em>
+                    </span>
+                  ))}
+                  {poster.episodeGroups.length === 0 && poster.droppedEvents.length === 0 && (
                     <span className={styles.tooltipEpisodeRow}>
                       <b>{t('pages.history.tooltipMarkedWatched')}</b>
                       <em>{poster.totalEpisodes > 0 ? t('pages.history.tooltipEpCountShort', { count: poster.totalEpisodes }) : '—'}</em>
@@ -844,9 +962,37 @@ function History() {
           });
         });
       }
+
+      const dropHistory = Array.isArray(anime.dropHistory) ? anime.dropHistory : [];
+      dropHistory.forEach((entry) => {
+        if (!entry?.droppedAt) return;
+        const dropDate = new Date(entry.droppedAt);
+        const dropTs = dropDate.getTime();
+        if (!Number.isFinite(dropTs)) return;
+        const epNum =
+          entry.episode === null || entry.episode === undefined ? null : Number(entry.episode);
+        events.push({
+          type: 'dropped',
+          animeId: anime.malId,
+          animeTitle: displayTitle,
+          searchText,
+          coverImage: anime.coverImage,
+          episode: Number.isFinite(epNum) && epNum >= 0 ? epNum : null,
+          totalEpisodes: total,
+          droppedAt: entry.droppedAt,
+          seriesScore: getEffectiveSeriesScore(anime),
+          date: dropDate,
+          timestamp: dropTs,
+        });
+      });
     });
 
-    return events.sort((first, second) => second.timestamp - first.timestamp);
+    return events.sort((first, second) => {
+      if (second.timestamp !== first.timestamp) return second.timestamp - first.timestamp;
+      if (first.type === 'dropped' && second.type !== 'dropped') return -1;
+      if (second.type === 'dropped' && first.type !== 'dropped') return 1;
+      return 0;
+    });
   }, [data.myAnimes, titleLanguage]);
 
   // El filtro por título se aplica al historial completo, antes de paginar.
@@ -907,11 +1053,13 @@ function History() {
           events: [],
           episodeCount: 0,
           completedCount: 0,
+          droppedCount: 0,
         };
       }
       groups[key].events.push(event);
       if (event.type === 'episode') groups[key].episodeCount += 1;
       if (event.type === 'completed') groups[key].completedCount += 1;
+      if (event.type === 'dropped') groups[key].droppedCount += 1;
     });
     return Object.entries(groups)
       .sort(([first], [second]) => second.localeCompare(first))

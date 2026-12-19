@@ -2,6 +2,49 @@ import { calculateUserStatus } from "./animeStatus";
 import { getMaxAllowedEpisode, getReleasedEpisodeCount, isAnimeActivelyAiring } from "./airingStatus";
 import { transitionCompletionCleanup } from "./completionCleanup";
 
+export const DROP_UNDO_WINDOW_MS = 10 * 60 * 1000;
+
+function resolveDropEpisode(anime) {
+  const watched = Array.isArray(anime?.watchedEpisodes)
+    ? anime.watchedEpisodes
+        .filter((ep) => ep != null && ep !== "" && typeof ep !== "boolean")
+        .map((ep) => Number(ep))
+        .filter((ep) => Number.isFinite(ep) && ep >= 0)
+    : [];
+  if (watched.length > 0) {
+    return Math.max(...watched);
+  }
+  const fallback = Number(anime?.lastEpisodeWatched);
+  return Number.isFinite(fallback) && fallback > 0 ? fallback : null;
+}
+
+function resolveNextDropHistory(anime, newStatus, timestampIso) {
+  const existing = Array.isArray(anime?.dropHistory) ? anime.dropHistory : [];
+  const prevStatus = anime?.userStatus;
+
+  if (newStatus === "DROPPED") {
+    if (prevStatus === "DROPPED") return existing;
+    return [...existing, { droppedAt: timestampIso, episode: resolveDropEpisode(anime) }];
+  }
+
+  if (prevStatus === "DROPPED" && newStatus !== "DROPPED") {
+    const last = existing[existing.length - 1];
+    const lastTs = last?.droppedAt ? new Date(last.droppedAt).getTime() : NaN;
+    const nowTs = new Date(timestampIso).getTime();
+    if (
+      Number.isFinite(lastTs) &&
+      Number.isFinite(nowTs) &&
+      nowTs >= lastTs &&
+      nowTs - lastTs <= DROP_UNDO_WINDOW_MS
+    ) {
+      return existing.slice(0, -1);
+    }
+    return existing;
+  }
+
+  return existing;
+}
+
 function buildWatchHistory(history, episodeNumber, markWatched, watchedAt, metadata = {}) {
   const existingList = Array.isArray(history) ? history : [];
   const filteredHistory = existingList.filter((entry) => entry.episode !== episodeNumber);
@@ -248,6 +291,7 @@ export function unmarkAllAnimeEpisodesWatched(
     ...anime,
     watchedEpisodes: [],
     watchHistory: [],
+    dropHistory: [],
     lastEpisodeWatched: 0,
     startedAt: null,
     completedAt: null,
@@ -279,6 +323,8 @@ export function setAnimeUserStatus(
     return anime;
   }
 
+  const nextDropHistory = resolveNextDropHistory(anime, newStatus, watchedAt);
+
   if (newStatus === "COMPLETED") {
     const marked = markAllAnimeEpisodesWatched(anime, { watchedAt, source, trackCompletion: false });
     const nextCompletedAt = resolveCompletionTimestamp(anime, marked.watchHistory, watchedAt);
@@ -287,6 +333,7 @@ export function setAnimeUserStatus(
       ...marked,
       userStatus: "COMPLETED",
       completedAt: nextCompletedAt,
+      dropHistory: nextDropHistory,
       lastUpdated: new Date().toISOString(),
     }, { source, trackCompletion });
   }
@@ -294,6 +341,7 @@ export function setAnimeUserStatus(
   return transitionCompletionCleanup(anime, {
     ...anime,
     userStatus: newStatus,
+    dropHistory: nextDropHistory,
     lastUpdated: new Date().toISOString(),
   }, { source, trackCompletion });
 }

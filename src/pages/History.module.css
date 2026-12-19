@@ -277,6 +277,9 @@
   font-size: var(--hud-day-count-strong-size);
   font-variant-numeric: tabular-nums;
 }
+.dayCountDropped strong {
+  color: var(--pink);
+}
 
 .episodeList {
   display: flex;
@@ -892,6 +895,110 @@
   line-height: var(--leading-none);
 }
 
+.droppedSeriesCard {
+  border-color: var(--pink-030);
+  background: linear-gradient(135deg, var(--surface) 64%, var(--pink-010));
+}
+.droppedSeriesCard::before {
+  background: var(--pink);
+}
+.droppedSeriesCard:hover {
+  border-color: var(--pink);
+  box-shadow: var(--hud-card-shadow-hover-pink);
+  background: linear-gradient(135deg, var(--surface) 55%, var(--pink-020));
+  transition-duration: 0s;
+}
+.droppedSeriesCard:hover::before {
+  opacity: 1;
+  transition-duration: 0s;
+}
+
+.cardOpenOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.cardOpenOverlay:focus-visible {
+  outline: none;
+}
+.droppedSeriesCard:has(.cardOpenOverlay:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+.droppedSeriesCard .posterFrame,
+.droppedSeriesCard .episodeDetails,
+.droppedSeriesCard .episodeTime {
+  pointer-events: none;
+}
+.droppedSeriesCard .cardRightCol {
+  z-index: 3;
+  pointer-events: none;
+}
+.droppedSeriesCard .scoreBadge {
+  pointer-events: auto;
+}
+
+.droppedBg {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  right: 13rem;
+  padding-right: var(--space-1);
+  font-family: var(--hud-stamp-font);
+  font-size: var(--hud-stamp-size);
+  color: var(--pink-020);
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.droppedMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--hud-card-meta-gap);
+  margin-top: var(--hud-card-meta-margin-top);
+  color: var(--hud-card-meta-color);
+  font-family: var(--hud-card-meta-font);
+  font-size: var(--hud-card-meta-size);
+  min-width: 0;
+}
+
+.droppedMark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hud-complete-mark-gap);
+  flex-shrink: 0;
+  padding: 0 var(--space-2);
+  color: var(--pink);
+  font-family: var(--hud-complete-mark-font);
+  font-size: var(--hud-complete-mark-size);
+  line-height: var(--leading-normal);
+  border: var(--border-sm) solid var(--pink-030);
+  border-radius: var(--hud-complete-mark-radius);
+  background: var(--pink-010);
+  pointer-events: none;
+}
+.droppedMark::before {
+  content: '×';
+  font-size: var(--text-xs);
+  line-height: 1;
+}
+
+.droppedEpisode {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .posterFrame,
 .episodeDetails,
 .episodeTime {
@@ -999,6 +1106,9 @@
 }
 .monthNumbers .completedNumber strong {
   color: var(--green);
+}
+.monthNumbers .droppedNumber strong {
+  color: var(--pink);
 }
 
 .monthPosters {
@@ -1145,6 +1255,12 @@
 .monthPosterCompleted .monthPoster {
   border: var(--hud-complete-border-width) solid var(--hud-poster-complete-border);
 }
+.monthPosterDropped {
+  border: none;
+}
+.monthPosterDropped .monthPoster {
+  border: var(--hud-complete-border-width) solid var(--pink-055);
+}
 
 .monthPoster {
   width: 100%;
@@ -1165,6 +1281,22 @@
   color: var(--hud-complete-badge-color);
   font-size: var(--hud-complete-badge-font-size);
   background: var(--hud-complete-badge-bg);
+  border-radius: var(--hud-complete-badge-radius);
+  line-height: 1;
+  pointer-events: none;
+}
+.monthDroppedBadge {
+  position: absolute;
+  top: var(--hud-complete-badge-offset);
+  right: var(--hud-complete-badge-offset);
+  width: var(--hud-complete-badge-size);
+  height: var(--hud-complete-badge-size);
+  display: grid;
+  place-items: center;
+  color: var(--text-inverse);
+  font-size: var(--hud-complete-badge-font-size);
+  font-weight: var(--weight-bold);
+  background: var(--pink);
   border-radius: var(--hud-complete-badge-radius);
   line-height: 1;
   pointer-events: none;
@@ -1290,6 +1422,9 @@
 }
 .tooltipEpisodeRow em::after {
   display: none;
+}
+.tooltipDroppedRow b {
+  color: var(--pink);
 }
 
 .tooltipTop .monthTooltip {
@@ -1833,6 +1968,10 @@
   }
   .completedMark {
     display: none;
+  }
+  .droppedBg {
+    right: 9rem;
+    font-size: var(--hud-stamp-size-sm);
   }
   .monthPosters {
     grid-template-columns: repeat(4, minmax(0, 1fr));

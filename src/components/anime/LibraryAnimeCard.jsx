@@ -19,6 +19,10 @@ function LibraryAnimeCard({
   onOpenFolder,
   viewMode = 'GRID',
   instant = false,
+  selectable = false,
+  isSelected = false,
+  onSelect,
+  rowTabIndex,
 }) {
   const { t } = useTranslation();
   const titleLanguage = useTitleLanguage();
@@ -201,6 +205,86 @@ function LibraryAnimeCard({
       </button>
     </>
   );
+
+  if (viewMode === 'LIST' && selectable) {
+    return (
+      <div
+        className={[
+          styles.listCard,
+          styles.listCardSelectable,
+          isMissing && styles.missingCard,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        data-status={computedStatus}
+        data-selected={isSelected || undefined}
+        data-instant={instant || undefined}
+        onClick={() => onSelect?.()}
+        onDoubleClick={() => onOpen?.()}
+        onPointerEnter={() => preloadImageUrl(anime?.bannerImage, { persistent: true })}
+        onFocus={() => preloadImageUrl(anime?.bannerImage, { persistent: true })}
+        role="option"
+        aria-selected={isSelected}
+        tabIndex={rowTabIndex ?? (isSelected ? 0 : -1)}
+      >
+        <span className={styles.listActiveRail} aria-hidden="true" />
+
+        <div className={styles.listPosterFrame}>
+          {image ? (
+            <img
+              src={image}
+              alt={title}
+              className={styles.listPoster}
+              loading="lazy"
+              draggable={false}
+            />
+          ) : (
+            <div className={styles.posterFallback}>{t('pages.libraryCard.noCoverShort')}</div>
+          )}
+        </div>
+
+        <div className={styles.listContent}>
+          <h3 className={styles.listTitle}>{title}</h3>
+
+          <div className={styles.listMetaRow}>
+            <span className={styles.statusBadge} data-status={computedStatus}>
+              {userStatusLabel || t('pages.libraryCard.inListFallback')}
+            </span>
+
+            {isMissing && (
+              <span className={styles.missingBadge}>{t('pages.libraryCard.missingFolderBadge')}</span>
+            )}
+
+            {showProgress && (
+              <span className={styles.listProgressGroup}>
+                <span className={styles.progressCountText}>{progressText}</span>
+                {totalEpisodes > 0 && (
+                  <progress
+                    className={styles.progressBar}
+                    value={Math.min(watchedCount, totalEpisodes)}
+                    max={totalEpisodes}
+                    data-status={computedStatus}
+                    aria-label={progressAria}
+                  />
+                )}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className={styles.listSelectAffordance}>
+          {canPlayNext && (
+            <span
+              className={styles.readyDot}
+              role="img"
+              aria-label={t('pages.libraryPreview.nextEpisodeReadyAria', { ep: nextEpisode })}
+            />
+          )}
+          <span className={styles.selectChevron} aria-hidden="true">›</span>
+        </div>
+      </div>
+    );
+  }
 
   if (viewMode === 'LIST') {
     return (

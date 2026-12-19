@@ -145,6 +145,9 @@ export function detectAnimeMetadataEvents(
   // Evita ráfagas de 50 eventos al importar o añadir series por primera vez.
   if (!prevAnime.lastMetadataFetch) return [];
 
+  const userStatus = String(prevAnime.userStatus || 'WATCHING').toUpperCase();
+  if (userStatus === 'DROPPED') return [];
+
   const animeId = String(
     prevAnime.malId ?? prevAnime.mal_id ?? freshAnime.malId ?? freshAnime.mal_id ?? '',
   );
@@ -177,12 +180,11 @@ export function detectAnimeMetadataEvents(
   }
 
   // 2. Nuevas relaciones / secuelas anunciadas
-  // Solo relevante para animes que el usuario está viendo, vio o planea ver (ignora abandonados).
+  // Solo relevante para animes activos o completados (DROPPED ya se excluyó al inicio).
   // Si relationsBaseline es false (creada offline o sin relaciones), este sync establece el baseline sin emitir secuelas pasadas.
-  const userStatus = prevAnime.userStatus || 'WATCHING';
   const prevRelationsKnown = Array.isArray(prevAnime.relations);
 
-  if (userStatus !== 'DROPPED' && prevRelationsKnown && prevAnime.relationsBaseline !== false) {
+  if (prevRelationsKnown && prevAnime.relationsBaseline !== false) {
     const prevRelationIds = new Set(prevAnime.relations.map(getRelationId).filter(Boolean));
 
     const freshRelations = Array.isArray(freshAnime.relations) ? freshAnime.relations : [];
@@ -285,7 +287,7 @@ export function detectAnimeMetadataEvents(
   }
 
   // 5. Episodio atrasado (mismo número de episodio reprogramado a una fecha posterior real)
-  if (userStatus !== 'DROPPED' && userStatus !== 'COMPLETED') {
+  if (userStatus !== 'COMPLETED') {
     const prevNext = prevAnime.nextAiringEpisode;
     const freshNext = freshAnime.nextAiringEpisode;
     const prevEp = Number(prevNext?.episode);

@@ -587,7 +587,7 @@ export function AnimeSidebar({
                 </div>
               )}
             </div>
-            {isAiring && onToggleAiringReminder && (
+            {isAiring && effectiveStatus !== 'DROPPED' && onToggleAiringReminder && (
               <Tooltip
                 content={
                   airingReminderEnabled

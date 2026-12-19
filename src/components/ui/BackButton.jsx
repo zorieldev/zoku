@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeftIcon } from "../icons";
 import Tooltip from "./Tooltip";
 import { getPreviousAppRoute } from "../../utils/navigationHistory";
+import { APP_NAVIGATE_BACK_EVENT } from "../../hooks/useBlockWebNavigation";
 import styles from "./BackButton.module.css";
 
 const BackButton = ({ className = "", hasHistoryBack }) => {
@@ -30,15 +31,13 @@ const BackButton = ({ className = "", hasHistoryBack }) => {
   }, [hasHistoryBack, location.key, location.pathname, location.state?.from, navigate]);
 
   useEffect(() => {
-    const handleMouseBack = (event) => {
-      if (event.button !== 3) return;
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-      event.preventDefault();
+    const handleAppBack = () => {
+      if (document.querySelector('[role="dialog"], [aria-modal="true"], dialog[open]')) return;
       handleBack();
     };
 
-    window.addEventListener("mouseup", handleMouseBack, true);
-    return () => window.removeEventListener("mouseup", handleMouseBack, true);
+    window.addEventListener(APP_NAVIGATE_BACK_EVENT, handleAppBack);
+    return () => window.removeEventListener(APP_NAVIGATE_BACK_EVENT, handleAppBack);
   }, [handleBack]);
 
   return (

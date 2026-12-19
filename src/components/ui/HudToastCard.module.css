@@ -17,7 +17,10 @@
   overflow: visible; /* Permite que el popover contextual flote libremente hacia ARRIBA */
   box-sizing: border-box;
   animation: toastSlideIn var(--dur-normal) var(--ease-out) both;
-  transition: transform var(--dur-fast) var(--ease-out), border-color var(--dur-fast), box-shadow var(--dur-fast);
+  transition:
+    transform var(--transition-hover-out-card),
+    border-color var(--transition-hover-out-card),
+    box-shadow var(--transition-hover-out-card);
 }
 
 @keyframes toastSlideIn {
@@ -65,6 +68,7 @@
 }
 
 .cardRating:hover {
+  transition-duration: var(--transition-hover-in);
   transform: translateY(-2px);
   border-color: color-mix(in srgb, var(--purple) 45%, transparent);
   border-top-color: rgba(255, 255, 255, 0.25);
@@ -290,10 +294,13 @@
   text-transform: uppercase;
   padding: 8px 10px;
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  transition:
+    background-color var(--transition-hover-out),
+    color var(--transition-hover-out);
 }
 
 .actionPillBtn:hover:not(:disabled) {
+  transition-duration: var(--transition-hover-in);
   background: color-mix(in srgb, var(--toast-tone, var(--green)) 16%, transparent);
 }
 
@@ -340,12 +347,15 @@
   color: var(--text-dim);
   cursor: pointer;
   position: relative;
-  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+  transition:
+    color var(--transition-hover-out),
+    background-color var(--transition-hover-out);
   padding: 0;
   box-sizing: border-box;
 }
 
 .controlBtn:hover {
+  transition-duration: var(--transition-hover-in);
   color: var(--text-primary);
   background: var(--white-008);
 }
@@ -422,7 +432,9 @@
   font-weight: var(--weight-medium, 500);
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  transition:
+    background-color var(--transition-hover-out),
+    color var(--transition-hover-out);
 }
 
 .menuOption svg {
@@ -430,11 +442,12 @@
   height: 14px;
   color: var(--text-dim);
   flex-shrink: 0;
-  transition: color var(--dur-fast) var(--ease-out);
+  transition: color var(--transition-hover-out);
 }
 
 .menuOption:hover,
 .menuOption:focus-visible {
+  transition-duration: var(--transition-hover-in);
   background: color-mix(in srgb, var(--purple) 15%, transparent);
   color: var(--text-primary);
   outline: none;
@@ -442,6 +455,7 @@
 
 .menuOption:hover svg,
 .menuOption:focus-visible svg {
+  transition-duration: var(--transition-hover-in);
   color: var(--purple);
 }
 
@@ -554,6 +568,13 @@
   .card,
   .menuOptionsPopover {
     animation: none;
+    transition: none;
+  }
+
+  .actionPillBtn,
+  .controlBtn,
+  .menuOption,
+  .menuOption svg {
     transition: none;
   }
 }

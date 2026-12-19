@@ -612,26 +612,102 @@
   outline-offset: 2px;
 }
 
-/* Colores semánticos de hover por estado en Lista */
-.listCard[data-status="WATCHING"]:hover {
+.listCard[data-status="DROPPED"]:hover,
+.listCardSelectable[data-selected="true"][data-status="DROPPED"] {
+  border-color: var(--pink);
+  box-shadow: 2px 2px 0 0 var(--pink-dim);
+}
+
+.listCard[data-status="WATCHING"]:hover,
+.listCardSelectable[data-selected="true"][data-status="WATCHING"] {
   border-color: var(--yellow);
   box-shadow: 2px 2px 0 0 var(--yellow-dim);
 }
 
-.listCard[data-status="COMPLETED"]:hover {
+.listCard[data-status="COMPLETED"]:hover,
+.listCardSelectable[data-selected="true"][data-status="COMPLETED"] {
   border-color: var(--green);
   box-shadow: 2px 2px 0 0 var(--green-dim);
 }
 
 .listCard[data-status="PLAN_TO_WATCH"]:hover,
-.listCard[data-status="PAUSED"]:hover {
+.listCard[data-status="PAUSED"]:hover,
+.listCardSelectable[data-selected="true"][data-status="PLAN_TO_WATCH"],
+.listCardSelectable[data-selected="true"][data-status="PAUSED"] {
   border-color: var(--cyan);
   box-shadow: 2px 2px 0 0 var(--cyan-dim);
 }
 
-.listCard[data-status="DROPPED"]:hover {
-  border-color: var(--pink);
-  box-shadow: 2px 2px 0 0 var(--pink-dim);
+.listCardSelectable {
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 56px;
+}
+
+.listCardSelectable[data-selected="true"] {
+  background: var(--surface-hover);
+  z-index: 2;
+}
+
+.listActiveRail {
+  position: absolute;
+  left: -1px;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: var(--radius-xs);
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+  pointer-events: none;
+}
+
+.listCardSelectable[data-selected="true"] .listActiveRail {
+  opacity: 1;
+}
+
+.listCardSelectable[data-status="WATCHING"] .listActiveRail {
+  background: var(--yellow);
+}
+
+.listCardSelectable[data-status="COMPLETED"] .listActiveRail {
+  background: var(--green);
+}
+
+.listCardSelectable[data-status="PLAN_TO_WATCH"] .listActiveRail,
+.listCardSelectable[data-status="PAUSED"] .listActiveRail {
+  background: var(--cyan);
+}
+
+.listCardSelectable[data-status="DROPPED"] .listActiveRail {
+  background: var(--pink);
+}
+
+.listSelectAffordance {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.readyDot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green-055);
+  flex-shrink: 0;
+}
+
+.selectChevron {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  line-height: 1;
+  transition: color var(--transition-fast);
+}
+
+.listCardSelectable[data-selected="true"] .selectChevron {
+  color: var(--yellow);
 }
 
 .listPosterFrame {
@@ -688,20 +764,25 @@
   text-overflow: ellipsis;
 }
 
-.listCard[data-status="WATCHING"]:hover .listTitle {
+.listCard[data-status="WATCHING"]:hover .listTitle,
+.listCardSelectable[data-selected="true"][data-status="WATCHING"] .listTitle {
   color: var(--yellow);
 }
 
-.listCard[data-status="COMPLETED"]:hover .listTitle {
+.listCard[data-status="COMPLETED"]:hover .listTitle,
+.listCardSelectable[data-selected="true"][data-status="COMPLETED"] .listTitle {
   color: var(--green);
 }
 
 .listCard[data-status="PLAN_TO_WATCH"]:hover .listTitle,
-.listCard[data-status="PAUSED"]:hover .listTitle {
+.listCard[data-status="PAUSED"]:hover .listTitle,
+.listCardSelectable[data-selected="true"][data-status="PLAN_TO_WATCH"] .listTitle,
+.listCardSelectable[data-selected="true"][data-status="PAUSED"] .listTitle {
   color: var(--cyan);
 }
 
-.listCard[data-status="DROPPED"]:hover .listTitle {
+.listCard[data-status="DROPPED"]:hover .listTitle,
+.listCardSelectable[data-selected="true"][data-status="DROPPED"] .listTitle {
   color: var(--pink);
 }
 
@@ -832,7 +913,9 @@
   .actionButton::before,
   .actionButton svg,
   .optionsTrigger svg,
-  .listCard::before {
+  .listCard::before,
+  .listActiveRail,
+  .selectChevron {
     transition: none !important;
   }
 }

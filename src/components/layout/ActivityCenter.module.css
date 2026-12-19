@@ -381,12 +381,13 @@
   cursor: pointer;
   flex-shrink: 0;
   transition:
-    background-color var(--transition-fast),
-    color var(--transition-fast),
-    border-color var(--transition-fast);
+    background-color var(--transition-hover-out),
+    color var(--transition-hover-out),
+    border-color var(--transition-hover-out);
 }
 
 .closeBtn:hover {
+  transition-duration: var(--transition-hover-in);
   background: var(--bg-elevated);
   border-color: var(--border-light);
   color: var(--text-primary);
@@ -431,12 +432,13 @@
   cursor: pointer;
   white-space: nowrap;
   transition:
-    background-color var(--transition-fast),
-    color var(--transition-fast),
-    border-color var(--transition-fast);
+    background-color var(--transition-hover-out),
+    color var(--transition-hover-out),
+    border-color var(--transition-hover-out);
 }
 
 .filterTab:hover {
+  transition-duration: var(--transition-hover-in);
   color: var(--text-primary);
   background: var(--surface-hover);
 }
@@ -487,12 +489,13 @@
   letter-spacing: 0.03em;
   cursor: pointer;
   transition:
-    background-color var(--transition-fast),
-    border-color var(--transition-fast),
-    color var(--transition-fast);
+    background-color var(--transition-hover-out),
+    border-color var(--transition-hover-out),
+    color var(--transition-hover-out);
 }
 
 .unreadToggleBtn:hover {
+  transition-duration: var(--transition-hover-in);
   border-color: var(--border-light);
   color: var(--text-primary);
 }
@@ -538,9 +541,9 @@
   letter-spacing: 0.03em;
   cursor: pointer;
   transition:
-    background-color var(--transition-fast),
-    border-color var(--transition-fast),
-    color var(--transition-fast);
+    background-color var(--transition-hover-out),
+    border-color var(--transition-hover-out),
+    color var(--transition-hover-out);
 }
 
 .bulkActionBtn {
@@ -550,6 +553,7 @@
 }
 
 .bulkActionBtn:hover:not(:disabled) {
+  transition-duration: var(--transition-hover-in);
   background: var(--cyan-020);
   border-color: var(--px-cyan);
 }
@@ -561,6 +565,7 @@
 }
 
 .bulkClearBtn:hover:not(:disabled) {
+  transition-duration: var(--transition-hover-in);
   background: var(--pink-010);
   border-color: var(--pink-030);
   color: var(--px-pink);
@@ -659,11 +664,11 @@
   max-height: 156px;
   will-change: transform, opacity, max-height, margin-bottom, padding;
   transition:
-    transform var(--dur-fast, 150ms) cubic-bezier(0.2, 0.8, 0.2, 1),
-    background-color var(--dur-fast, 150ms) ease,
-    box-shadow var(--dur-fast, 150ms) ease,
+    transform var(--transition-hover-out-card),
+    background-color var(--transition-hover-out-card),
+    box-shadow var(--transition-hover-out-card),
+    opacity var(--transition-hover-out-card),
     max-height 260ms cubic-bezier(0.2, 0, 0.2, 1),
-    opacity 260ms cubic-bezier(0.2, 0, 0.2, 1),
     margin-bottom 260ms cubic-bezier(0.2, 0, 0.2, 1),
     padding-top 260ms cubic-bezier(0.2, 0, 0.2, 1),
     padding-bottom 260ms cubic-bezier(0.2, 0, 0.2, 1);
@@ -697,7 +702,8 @@
   box-shadow: inset 0 0 0 1px var(--border-base);
 }
 
-.card:hover {
+.card:hover:not(.cardRemoving) {
+  transition-duration: var(--transition-hover-in);
   background: var(--bg-elevated);
   box-shadow: inset 0 0 0 1px var(--card-accent-border);
   transform: translateY(-1px);
@@ -707,7 +713,7 @@
   opacity: 0.88;
 }
 
-.cardRead:hover {
+.cardRead:hover:not(.cardRemoving) {
   opacity: 1;
 }
 
@@ -833,7 +839,7 @@
   font-weight: 700;
   line-height: 1.25;
   margin: 0;
-  transition: color 150ms ease;
+  transition: color var(--transition-hover-out-card);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   line-clamp: 2;
@@ -843,7 +849,8 @@
   overflow-wrap: break-word;
 }
 
-.card:hover .infoTitle {
+.card:hover:not(.cardRemoving) .infoTitle {
+  transition-duration: var(--transition-hover-in);
   color: var(--card-accent);
 }
 
@@ -883,10 +890,10 @@
   justify-content: center;
   cursor: pointer;
   transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease,
-    transform 140ms ease;
+    background-color var(--transition-hover-out),
+    border-color var(--transition-hover-out),
+    color var(--transition-hover-out),
+    transform var(--transition-hover-out);
 }
 
 .infoDeleteBtn {
@@ -895,6 +902,7 @@
 }
 
 .infoDeleteBtn:hover:not(:disabled) {
+  transition-duration: var(--transition-hover-in);
   background: var(--pink-010);
   border-color: var(--pink-030);
   color: var(--px-pink);
@@ -915,6 +923,7 @@
 }
 
 .verifyBtn:hover:not(:disabled) {
+  transition-duration: var(--transition-hover-in);
   background: var(--green-020);
   border-color: var(--px-green);
   transform: scale(1.05);
@@ -947,6 +956,14 @@
   padding-top: 0 !important;
   padding-bottom: 0 !important;
   pointer-events: none !important;
+  transition:
+    transform 260ms cubic-bezier(0.2, 0, 0.2, 1),
+    opacity 260ms cubic-bezier(0.2, 0, 0.2, 1),
+    box-shadow 260ms cubic-bezier(0.2, 0, 0.2, 1),
+    max-height 260ms cubic-bezier(0.2, 0, 0.2, 1),
+    margin-bottom 260ms cubic-bezier(0.2, 0, 0.2, 1),
+    padding-top 260ms cubic-bezier(0.2, 0, 0.2, 1),
+    padding-bottom 260ms cubic-bezier(0.2, 0, 0.2, 1);
 }
 
 .emptyBox {
@@ -1005,10 +1022,13 @@
   font-weight: 700;
   letter-spacing: 0.04em;
   cursor: pointer;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+  transition:
+    background-color var(--transition-hover-out),
+    border-color var(--transition-hover-out);
 }
 
 .emptyActionBtn:hover {
+  transition-duration: var(--transition-hover-in);
   background: var(--cyan-020);
   border-color: var(--px-cyan);
 }
@@ -1031,10 +1051,17 @@
   .drawerSweepClose,
   .backdrop,
   .backdropClosing,
+  .closeBtn,
+  .filterTab,
+  .unreadToggleBtn,
+  .bulkActionBtn,
+  .bulkClearBtn,
   .card,
   .cardRemoving,
+  .infoTitle,
   .infoDeleteBtn,
-  .verifyBtn {
+  .verifyBtn,
+  .emptyActionBtn {
     animation: none !important;
     transition: none !important;
   }

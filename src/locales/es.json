@@ -974,7 +974,7 @@
       "sort": {
         "ADDED_AT": "Agregado recientemente",
         "TITLE": "Título (A-Z)",
-        "LAST_WATCHED": "Última reproducción",
+        "LAST_WATCHED": "Último visto",
         "AIRING_DATE": "Fecha de emisión"
       },
       "status": {
@@ -1239,6 +1239,8 @@
       "epRatingAria": "Valoración del episodio {{ep}}: {{score}} de 10. Clic para editar.",
       "completedBg": "FINALIZADO",
       "completedSeriesBg": "SERIE COMPLETADA",
+      "droppedBg": "ABANDONADO",
+      "droppedNoEpisodes": "Sin episodios vistos",
       "epRangeSequential": "Episodios {{start}} al {{end}}",
       "epRangeList": "Episodios {{list}}",
       "epCountParen": "({{count}} episodios)",
@@ -1248,8 +1250,12 @@
       "epWord_other": "EPISODIOS",
       "seriesWord_one": "SERIE",
       "seriesWord_other": "SERIES",
+      "droppedWord_one": "ABANDONADA",
+      "droppedWord_other": "ABANDONADAS",
       "monthEpCount": "episodios",
       "monthCompletedCount": "finalizadas",
+      "monthDroppedCount_one": "abandonada",
+      "monthDroppedCount_other": "abandonadas",
       "openPosterAria": "Abrir {{title}}",
       "expandGroupAria": "Mostrar episodios de {{title}}",
       "collapseGroupAria": "Ocultar episodios de {{title}}",
@@ -1257,7 +1263,9 @@
       "sessionEpisodesAria": "Episodios de la sesión de {{title}}",
       "tooltipWatchedEps": "→ {{count}} ep. vistos ←",
       "tooltipMarkedWatched": "Marcado como visto",
-      "tooltipEpCountShort": "{{count}} ep."
+      "tooltipEpCountShort": "{{count}} ep.",
+      "tooltipDroppedRow": "Abandonada",
+      "tooltipDroppedRowEp": "Abandonada · Ep. {{ep}}"
     },
     "torrents": {
       "title": "TORRENTS",
@@ -1977,6 +1985,29 @@
         "UNLINKED": "SIN VINCULAR",
         "NO_FILES": "SIN ARCHIVOS"
       }
+    },
+    "libraryPreview": {
+      "listAria": "Lista de series de la biblioteca",
+      "panelAria": "Vista previa de serie",
+      "yourScore": "Tu valoración",
+      "watchTime": "Tiempo visto",
+      "watchTimeHoursMinutes": "{{hours}}h {{minutes}}m",
+      "watchTimeMinutes": "{{minutes}}m",
+      "progress": "Progreso",
+      "ratingCurve": "Curva de valoración",
+      "ratingCurveAria": "Curva de valoración por episodio",
+      "bestPrefix": "Mejor",
+      "bestLabel": "Mejor: Ep. {{ep}} · {{score}}",
+      "pointReadout": "Ep. {{ep}} · {{score}}",
+      "recentWatched": "Últimos vistos",
+      "episodeFull": "Episodio {{ep}}",
+      "unrated": "Sin valorar",
+      "viewDetails": "Ver ficha",
+      "playEpisode": "Ep. {{ep}}",
+      "noFiles": "Sin archivos",
+      "missingFolder": "Carpeta faltante",
+      "nextEpisodeReadyAria": "Episodio {{ep}} disponible para reproducir",
+      "anilistScoreShort": "AniList {{score}}"
     },
     "discoverCard": {
       "noCover": "SIN PORTADA",
